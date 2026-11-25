@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include <esp_sntp.h>
 #include <Preferences.h>
+#include <Ticker.h>
 #include "secrets.h"
 
 // ===============================
@@ -58,6 +59,13 @@ const char* url =
 
 #define RAIN_AO 39
 #define RAIN_DO 26
+
+// Bomba: GPIO 23 -> IN do modulo rele
+#define BOMBA_PIN 23
+
+// Nivel que LIGA o rele. O modulo comprado e "LOW LEVEL":
+// LOW = rele ligado. Para modulo de nivel alto, troque para true.
+const bool BOMBA_ATIVA_EM_HIGH = true;
 
 // ===============================
 // INTERVALOS
@@ -142,6 +150,79 @@ const int ENVIOS_POR_LOOP = 5;
 Registro fila[FILA_MAX];
 int filaInicio = 0;
 int filaTamanho = 0;
+
+// ===============================
+// BOMBA
+// ===============================
+
+// Funcoes da bomba ficam depois das structs: a IDE do Arduino
+// cria prototipos antes da primeira funcao do arquivo, e eles
+// precisam enxergar o tipo Registro.
+
+
+// Tempo maximo que a bomba pode ficar ligada de uma vez
+// (seguranca: evita alagar o vaso se algo travar)
+const unsigned long BOMBA_MAX_MS = 10UL * 1000;
+
+// Timer independente do loop: desliga a bomba no tempo certo
+// mesmo se o loop estiver ocupado (consulta HTTP, conexao MQTT)
+Ticker timerBomba;
+
+bool bombaLigada = false;
+
+// Escreve no pino respeitando o nivel de acionamento do modulo
+void escreverBomba(bool ligar) {
+  digitalWrite(BOMBA_PIN, (ligar == BOMBA_ATIVA_EM_HIGH) ? HIGH : LOW);
+}
+unsigned long bombaInicio = 0;
+unsigned long bombaDuracao = 0;
+
+void desligarBomba() {
+  timerBomba.detach();
+  escreverBomba(false);
+
+  if (bombaLigada) {
+    Serial.printf(
+      "Bomba DESLIGADA (ficou %lu ms ligada)\n",
+      millis() - bombaInicio
+    );
+  }
+
+  bombaLigada = false;
+}
+
+// Liga a bomba por um tempo limitado a BOMBA_MAX_MS
+void ligarBomba(unsigned long duracaoMs) {
+  if (duracaoMs == 0) {
+    desligarBomba();
+    return;
+  }
+
+  if (duracaoMs > BOMBA_MAX_MS) {
+    duracaoMs = BOMBA_MAX_MS;
+  }
+
+  bombaDuracao = duracaoMs;
+  bombaInicio = millis();
+  bombaLigada = true;
+  escreverBomba(true);
+
+  // Desligamento garantido pelo timer
+  timerBomba.once_ms(duracaoMs, []() {
+    escreverBomba(false);
+  });
+
+  Serial.printf("Bomba LIGADA por %lu ms\n", duracaoMs);
+}
+
+// Atualiza o estado e o aviso no Monitor Serial
+// depois que o timer desligou o pino
+void verificarBomba() {
+  if (bombaLigada &&
+      millis() - bombaInicio >= bombaDuracao) {
+    desligarBomba();
+  }
+}
 
 // ===============================
 // TIMESTAMP UNIX
@@ -325,7 +406,10 @@ void aplicarHoraSerial(const char* linha) {
   definirRelogio(ts, "Monitor Serial");
 }
 
-// Le a serial sem bloquear o loop
+// Le a serial sem bloquear o loop.
+// Aceita a hora (ver acima) e comandos da bomba:
+//   B5 = liga a bomba por 5 s (maximo 10 s)
+//   B0 = desliga a bomba
 void lerHoraSerial() {
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
@@ -336,7 +420,15 @@ void lerHoraSerial() {
 
     if (c == '\n') {
       bufferSerial[tamanhoBufferSerial] = '\0';
-      aplicarHoraSerial(bufferSerial);
+
+      // "B5" = bomba por 5 s; "B0" = desliga
+      if (bufferSerial[0] == 'B' || bufferSerial[0] == 'b') {
+        unsigned long seg = strtoul(bufferSerial + 1, nullptr, 10);
+        ligarBomba(seg * 1000UL);
+      } else {
+        aplicarHoraSerial(bufferSerial);
+      }
+
       tamanhoBufferSerial = 0;
       continue;
     }
@@ -727,6 +819,12 @@ bool consultarMeteo() {
 // ===============================
 
 void setup() {
+  // Bomba desligada antes de qualquer outra coisa.
+  // O nivel e escrito antes do pinMode para o pino ja
+  // nascer no estado "desligado" (evita um pulso no boot).
+  escreverBomba(false);
+  pinMode(BOMBA_PIN, OUTPUT);
+
   Serial.begin(115200);
 
   pinMode(SOLO_DO, INPUT);
@@ -795,6 +893,8 @@ void setup() {
     }
   }
 
+  Serial.println("Teste da bomba: digite B3 para ligar por 3 s, B0 para desligar");
+
   // Inicia a consulta meteorologica
   // imediatamente no primeiro loop
   tentativas = 0;
@@ -808,8 +908,11 @@ void setup() {
 // ===============================
 
 void loop() {
-  // Hora enviada pelo computador (USB)
+  // Hora e comandos da bomba pelo Monitor Serial
   lerHoraSerial();
+
+  // Desliga a bomba quando o tempo acabar
+  verificarBomba();
 
   // Se o ESP ligou sem Wi-Fi, inicia o NTP
   // assim que a conexao aparecer
