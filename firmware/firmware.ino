@@ -38,6 +38,15 @@ void lerHoraSerial() {
     if (c == '\n') {
       bufferSerial[tamanhoBufferSerial] = '\0';
 
+      /* Teste manual da bomba (desativado)
+      // B5 liga por 5 segundos. B0 desliga.
+      if (bufferSerial[0] == 'B' || bufferSerial[0] == 'b') {
+        unsigned long seg = strtoul(bufferSerial + 1, nullptr, 10);
+        ligarBomba(seg * 1000UL);
+        tamanhoBufferSerial = 0;
+        continue;
+      }
+      */
       aplicarHoraSerial(bufferSerial);
       tamanhoBufferSerial = 0;
       continue;
@@ -64,12 +73,14 @@ void coletarLeituras() {
 }  // namespace
 
 void setup() {
+  // iniciarControle();  // Teste manual da bomba
   Serial.begin(115200);
 
   iniciarSensores();
   iniciarServidor();
   iniciarRelogioLocal(__DATE__, __TIME__);
 
+  // Serial.println("Teste da bomba: B3 liga por 3 s, B0 desliga");
   Serial.println("Fuzzy em observacao: resultado apos 20 min de historico.");
 
   // Inicia a consulta meteorologica
@@ -82,6 +93,7 @@ void setup() {
 
 void loop() {
   lerHoraSerial();
+  // verificarBomba();  // Teste manual da bomba
   atualizarServidor();
 
   unsigned long agora = millis();

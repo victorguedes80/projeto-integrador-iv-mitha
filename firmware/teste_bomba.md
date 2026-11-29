@@ -1,6 +1,6 @@
 # Teste manual da bomba
 
-O teste completo está no [sketch original](../src/data/geralbroker/geralbroker.ino). Os itens abaixo foram retirados do firmware em `firmware/`.
+O teste completo está no [sketch original](../src/data/geralbroker/geralbroker.ino). Os trechos do teste estão comentados em `firmware/`. O diff abaixo registra a remoção original.
 
 ## Comandos do Monitor Serial
 

@@ -1,9 +1,49 @@
 #include "controle.h"
 
 #include <Arduino.h>
+// #include <Ticker.h>  // Teste manual da bomba
 #include "controlador_fuzzy.h"
 
 namespace {
+/* Teste manual da bomba (desativado)
+// Bomba: GPIO 23 -> IN do modulo rele
+#define BOMBA_PIN 23
+
+// Define a polaridade do rele. Use false para um modulo ativo em LOW.
+const bool BOMBA_ATIVA_EM_HIGH = true;
+
+// Tempo maximo que a bomba pode ficar ligada de uma vez
+// (seguranca: evita alagar o vaso se algo travar)
+const unsigned long BOMBA_MAX_MS = 10UL * 1000;
+
+// Timer independente do loop: desliga a bomba no tempo certo
+// mesmo se o loop estiver ocupado (consulta HTTP, conexao MQTT)
+Ticker timerBomba;
+
+bool bombaLigada = false;
+unsigned long bombaInicio = 0;
+unsigned long bombaDuracao = 0;
+
+// Escreve no pino respeitando o nivel de acionamento do modulo
+void escreverBomba(bool ligar) {
+  digitalWrite(BOMBA_PIN, (ligar == BOMBA_ATIVA_EM_HIGH) ? HIGH : LOW);
+}
+
+void desligarBomba() {
+  timerBomba.detach();
+  escreverBomba(false);
+
+  if (bombaLigada) {
+    Serial.printf(
+      "Bomba DESLIGADA (ficou %lu ms ligada)\n",
+      millis() - bombaInicio
+    );
+  }
+
+  bombaLigada = false;
+}
+*/
+
 constexpr uint32_t JANELA_MINUTOS = 20;
 constexpr uint32_t JANELA_MS = JANELA_MINUTOS * 60UL * 1000;
 // Uma leitura por minuto, com espaço para as amostras antes e depois do alvo.
@@ -39,6 +79,47 @@ bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
 }
 
 }  // namespace
+
+/* Teste manual da bomba (desativado)
+// Liga a bomba por um tempo limitado a BOMBA_MAX_MS
+void ligarBomba(unsigned long duracaoMs) {
+  if (duracaoMs == 0) {
+    desligarBomba();
+    return;
+  }
+
+  if (duracaoMs > BOMBA_MAX_MS) {
+    duracaoMs = BOMBA_MAX_MS;
+  }
+
+  bombaDuracao = duracaoMs;
+  bombaInicio = millis();
+  bombaLigada = true;
+  escreverBomba(true);
+
+  // Desligamento garantido pelo timer
+  timerBomba.once_ms(duracaoMs, []() {
+    escreverBomba(false);
+  });
+
+  Serial.printf("Bomba LIGADA por %lu ms\n", duracaoMs);
+}
+
+// Atualiza o estado e o aviso no Monitor Serial
+// depois que o timer desligou o pino
+void verificarBomba() {
+  if (bombaLigada &&
+      millis() - bombaInicio >= bombaDuracao) {
+    desligarBomba();
+  }
+}
+
+void iniciarControle() {
+  // Define o nivel desligado antes de configurar o pino como saida.
+  escreverBomba(false);
+  pinMode(BOMBA_PIN, OUTPUT);
+}
+*/
 
 void avaliarIrrigacao(uint32_t ms, float umidade) {
   const AmostraSolo atual{ms, umidade};

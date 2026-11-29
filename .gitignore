@@ -57,3 +57,5 @@ Desktop.ini
 src/data/get_dados_esp/secrets.h
 
 /firmware/secrets.h
+
+/firmware/test/
