@@ -278,7 +278,14 @@ Além do dataset do Mendeley, o MITHA coleta dados próprios em campo com um **E
 
 ### Funcionamento do ESP32
 
-O firmware fica em `src/data/get_dados_esp/geralbroker.ino` e segue este ciclo:
+Abra `firmware/firmware.ino` na IDE do Arduino. O sketch de teste da bomba continua em `src/data/geralbroker/geralbroker.ino`. Os módulos do firmware ficam na mesma pasta:
+
+- `sensores.cpp` lê e calibra os sensores locais.
+- `servidor.cpp` cuida de Wi-Fi, MQTT, fila offline e Open-Meteo.
+- `relogio.cpp` sincroniza o relógio e aceita o ajuste pelo Monitor Serial.
+- `controle.cpp` mantém o histórico de umidade e registra a decisão do fuzzy. `controlador_fuzzy.cpp` contém as regras e a defuzzificação.
+
+O firmware segue este ciclo:
 
 1. Conecta ao Wi-Fi (rede de 2,4 GHz) e sincroniza o relógio via NTP.
 2. Consulta a API **Open-Meteo** para obter a temperatura e a umidade relativa do ar em Fortaleza. Repete a consulta a cada **15 minutos**, com até 3 tentativas.
@@ -286,7 +293,8 @@ O firmware fica em `src/data/get_dados_esp/geralbroker.ino` e segue este ciclo:
    - **umidade do solo**: pinos AO 36 e DO 27;
    - **chuva/molhamento**: pinos AO 39 e DO 26.
 4. Monta um JSON com as leituras e publica no tópico `irrigacao/esp32-01/dados`.
-5. Se o broker estiver indisponível, guarda a última leitura e publica assim que a conexão voltar.
+5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar.
+6. Após 20 minutos de histórico, registra no Monitor Serial o centroide e a sugestão fuzzy de 0, 10 ou 30 minutos.
 
 Exemplo de mensagem publicada:
 
@@ -334,8 +342,8 @@ Usuários e permissões:
 
 1. Instale na IDE do Arduino:
    - o pacote de placas **esp32 by Espressif**;
-   - as bibliotecas **PubSubClient** e **ArduinoJson** (v7).
-2. Na pasta do sketch, copie `secrets.example.h` para `secrets.h` e preencha os valores:
+   - as bibliotecas **PubSubClient**, **ArduinoJson** (v7) e **eFLL** (1.5.1).
+2. Em `firmware/`, copie `secrets.example.h` para `secrets.h` e preencha os valores:
 
    | Constante | Conteúdo |
    |---|---|
@@ -345,7 +353,7 @@ Usuários e permissões:
 
 3. Grave o firmware e abra o Monitor Serial em **115200**. O esperado é ver `MQTT conectado` e, a cada minuto, `--- MQTT publicado ---`.
 
-O arquivo `secrets.h` está no `.gitignore` e **nunca** deve ser enviado ao GitHub.
+O arquivo local `firmware/secrets.h` está no `.gitignore`.
 
 Códigos de erro mais comuns no Monitor Serial:
 
