@@ -5,13 +5,13 @@ O teste manual está ativo em `firmware/` e também está disponível no [sketch
 ## Comandos do Monitor Serial
 
 - `B<n>` liga a bomba por `n` segundos, com limite de 10 segundos. `B3` e `B5` pedem 3 e 5 segundos, respectivamente.
-- `B0` desliga a bomba imediatamente. O prefixo `b` minúsculo também é aceito.
+- `B0` desliga a bomba imediatamente, inclusive durante um pulso automático. O prefixo `b` minúsculo também é aceito.
 - Use o Monitor Serial a 115200 baud com final de linha configurado para nova linha. O ajuste de hora pelo Serial permanece disponível.
 
 ## Timer de desligamento
 
-- `Ticker timerBomba` e `timerBomba.once_ms(...)` desligavam o relé após o prazo, mesmo durante uma operação de rede no `loop()`.
-- `verificarBomba()` conferia o tempo decorrido, e `desligarBomba()` cancelava o timer, desligava o relé e atualizava o estado usado pelo firmware.
+- Um temporizador do ESP32 desliga o relé após o prazo, mesmo durante uma operação de rede no `loop()`.
+- `verificarBomba()` confere o prazo e informa no Monitor Serial quando o pulso termina.
 
 ## Acionamento do relé
 
@@ -19,7 +19,7 @@ O teste manual está ativo em `firmware/` e também está disponível no [sketch
 - `escreverBomba()` aplicava essa polaridade ao GPIO. A inicialização escrevia o nível de desligado antes de configurar o pino como saída.
 - `ligarBomba()` acionava o relé, limitava a duração e programava o desligamento.
 
-No firmware atual, o fuzzy registra o centroide e a sugestão de irrigação no Monitor Serial.
+O Fuzzy DPV é avaliado junto com a coleta dos sensores, após dois intervalos de histórico. Com `INTERVALO_COLETA_MIN = 1`, a primeira decisão sai após 2 minutos e as próximas saem a cada minuto. Com `10`, a primeira sai após 20 minutos e as próximas a cada 10 minutos. O Monitor Serial informa a dose, o tempo e a ação executada. Um comando manual substitui o pulso em andamento e tem prioridade sobre a avaliação em curso. Depois de `B0`, a irrigação automática pode voltar na próxima avaliação.
 
 ## Diff da remoção
 

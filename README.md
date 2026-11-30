@@ -289,22 +289,29 @@ O firmware segue este ciclo:
 
 1. Conecta ao Wi-Fi (rede de 2,4 GHz) e sincroniza o relógio via NTP.
 2. Consulta a API **Open-Meteo** para obter a temperatura e a umidade relativa do ar em Fortaleza. Repete a consulta a cada **15 minutos**, com até 3 tentativas.
-3. Lê os sensores locais a cada **1 minuto**:
+3. Lê os sensores locais no intervalo definido por `INTERVALO_COLETA_MIN` em `firmware/controle.h` (**1 minuto** para teste):
    - **umidade do solo**: pinos AO 36 e DO 27;
    - **chuva/molhamento**: pinos AO 39 e DO 26.
-4. Monta um JSON com as leituras e publica no tópico `irrigacao/esp32-01/dados`.
+4. Monta um JSON com as leituras e a avaliação do fuzzy da mesma coleta e publica no tópico `irrigacao/esp32-01/dados`.
 5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar.
-6. Após 20 minutos de histórico, o Fuzzy DPV projeta a umidade do solo para 10 minutos à frente, calcula o DPV do ar e recomenda no Monitor Serial se deve irrigar e por quantos segundos. A decisão se repete a cada `INTERVALO_FUZZY_MIN` (10 minutos por padrão, em `firmware/controle.cpp`). Se a estação ficar indisponível, usa a última amostra válida em memória. Antes da primeira amostra válida, indica que a bomba deve ficar desligada.
+6. A partir da terceira coleta, o Fuzzy DPV usa dois intervalos de histórico para projetar a umidade do solo um intervalo à frente. Calcula o DPV e pode iniciar um pulso na mesma coleta. Com `INTERVALO_COLETA_MIN = 1`, a primeira decisão sai após 2 minutos. Com `10`, sai após 20 minutos e a projeção volta a ser de 10 minutos. Se a estação ficar indisponível, usa a última amostra válida em memória. O acionamento automático exige uma primeira amostra válida da estação.
 
-Para a parcela de 400 cm², a intensidade de 100% corresponde a 32,76 mL, a mesma lâmina de 86 L na linha de 105 m². A calibração da bomba é de 55 mL em 3 s. O Monitor Serial informa a dose e a duração recomendadas (cerca de 1,79 s a 100%). O relé é acionado pelos [comandos manuais](firmware/teste_bomba.md).
+Para a parcela de 400 cm², a intensidade de 100% corresponde a 32,76 mL, a mesma lâmina de 86 L na linha de 105 m². A calibração da bomba é de 55 mL em 3 s. O Monitor Serial informa a dose, a duração do pulso (cerca de 1,79 s a 100%) e a ação executada. Os [comandos manuais](firmware/teste_bomba.md) têm prioridade sobre o fuzzy. `B<n>` substitui o pulso em andamento, e `B0` desliga a bomba até a próxima avaliação automática.
 
 Exemplo de mensagem publicada:
 
 ```json
 {
-  "solo":    {"ts": 1791914204, "adc": 2112, "do": 1, "pct": 79.5},
-  "chuva":   {"ts": 1791914204, "adc": 4095, "do": 1, "pct": 0},
-  "estacao": {"ts": 1791913500, "ts_consulta": 1791914202, "temp": 30, "ur": 56}
+  "solo":    {"ts": 1796004028, "adc": 4095, "do": 1, "pct": 0},
+  "chuva":   {"ts": 1796004028, "adc": 4095, "do": 1, "pct": 0},
+  "estacao": {"ts": 1796004000, "ts_consulta": 1796004027, "temp": 27.3, "ur": 79},
+  "fuzzy": {
+    "umidade_projetada_pct": 0,
+    "dpv_kpa": 0.762,
+    "centroide": 0.6256,
+    "intensidade": 0.5722,
+    "irrigacao": {"estado": "iniciada", "duracao_ms": 1022, "volume_estimado_ml": 18.74}
+  }
 }
 ```
 
@@ -317,8 +324,16 @@ Exemplo de mensagem publicada:
 | `estacao.ts` | Horário dos dados informado pela Open-Meteo |
 | `estacao.ts_consulta` | Horário em que o ESP fez a consulta |
 | `temp` / `ur` | Temperatura (°C) e umidade relativa do ar (%) |
+| `fuzzy.umidade_projetada_pct` | Entrada de umidade do solo projetada um intervalo à frente (%) |
+| `fuzzy.dpv_kpa` | Entrada de déficit de pressão de vapor do ar (kPa) |
+| `fuzzy.centroide` / `fuzzy.intensidade` | Saída defuzzificada em 0–1 e intensidade ajustada pelo limiar nulo em 0–1 |
+| `fuzzy.irrigacao.estado` | Resultado da avaliação automática |
+| `fuzzy.irrigacao.duracao_ms` | Tempo programado do pulso automático (ms) |
+| `fuzzy.irrigacao.volume_estimado_ml` | Volume previsto para a duração programada, pela calibração da bomba (mL) |
 
-Se a consulta à Open-Meteo falhar, o campo `estacao` é enviado como `null`.
+Até a primeira consulta válida, `estacao` é `null`. Nas duas primeiras coletas, `fuzzy` é `null` enquanto o histórico é formado. Depois disso, cada coleta traz a avaliação correspondente. Em uma avaliação sem dados da estação, o estado é `sem_estacao` e DPV, centroide e intensidade são `null`.
+
+Quando o estado é `iniciada`, a duração e o volume registram o pulso programado. Uma intervenção manual posterior pode alterar a duração efetiva. Os demais estados (`sem_pulso`, `ignorada`, `falha_timer` e `sem_estacao`) registram zero em duração e volume.
 
 ### Broker MQTT
 

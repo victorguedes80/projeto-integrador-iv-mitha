@@ -7,6 +7,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <cmath>
+#include "controle.h"
 #include "relogio.h"
 #include "secrets.h"
 #include "sensores.h"
@@ -22,7 +23,9 @@ const char* MQTT_USER = MQTT_USER_S;
 const char* MQTT_PASS = MQTT_PASS_S;
 
 const char* MQTT_CLIENT_ID = "esp32-irrigacao-01";
-const char* MQTT_TOPIC = "irrigacao/esp32-01/dados";
+constexpr char MQTT_TOPIC[] = "irrigacao/esp32-01/dados";
+constexpr uint16_t BUFFER_JSON = 640;
+constexpr uint16_t BUFFER_MQTT = BUFFER_JSON + MQTT_MAX_HEADER_SIZE + 2 + sizeof(MQTT_TOPIC) - 1;
 
 WiFiClientSecure mqttWifi;
 PubSubClient mqtt(mqttWifi);
@@ -59,9 +62,10 @@ struct Registro {
   LeituraSensor solo;
   LeituraSensor chuva;
   LeituraEstacao estacao;
+  AvaliacaoFuzzy fuzzy;
 };
 
-// 120 leituras = 2 horas sem conexao (1 por minuto)
+// Até 120 coletas durante uma interrupção do MQTT.
 const int FILA_MAX = 120;
 
 // Maximo de envios por volta do loop,
@@ -102,6 +106,42 @@ void verificarMQTT() {
       mqtt.state()
     );
   }
+}
+
+const char* nomeEstadoIrrigacao(EstadoIrrigacao estado) {
+  switch (estado) {
+    case EstadoIrrigacao::NaoAvaliada: return "nao_avaliada";
+    case EstadoIrrigacao::SemEstacao: return "sem_estacao";
+    case EstadoIrrigacao::SemPulso: return "sem_pulso";
+    case EstadoIrrigacao::Iniciada: return "iniciada";
+    case EstadoIrrigacao::Ignorada: return "ignorada";
+    case EstadoIrrigacao::FalhaTimer: return "falha_timer";
+  }
+  return "desconhecido";
+}
+
+void adicionarFuzzy(JsonDocument& doc, const AvaliacaoFuzzy& avaliacao) {
+  if (avaliacao.estado == EstadoIrrigacao::NaoAvaliada) {
+    doc["fuzzy"] = nullptr;
+    return;
+  }
+
+  JsonObject fuzzy = doc["fuzzy"].to<JsonObject>();
+  fuzzy["umidade_projetada_pct"] = avaliacao.umidadeProjetada;
+  if (avaliacao.estado == EstadoIrrigacao::SemEstacao) {
+    fuzzy["dpv_kpa"] = nullptr;
+    fuzzy["centroide"] = nullptr;
+    fuzzy["intensidade"] = nullptr;
+  } else {
+    fuzzy["dpv_kpa"] = avaliacao.dpvKpa;
+    fuzzy["centroide"] = avaliacao.centroide;
+    fuzzy["intensidade"] = avaliacao.intensidade;
+  }
+
+  JsonObject irrigacao = fuzzy["irrigacao"].to<JsonObject>();
+  irrigacao["estado"] = nomeEstadoIrrigacao(avaliacao.estado);
+  irrigacao["duracao_ms"] = avaliacao.duracaoMs;
+  irrigacao["volume_estimado_ml"] = avaliacao.volumeEstimadoMl;
 }
 
 bool publicarMQTT(Registro& r) {
@@ -164,13 +204,15 @@ bool publicarMQTT(Registro& r) {
     doc["estacao"] = nullptr;
   }
 
+  adicionarFuzzy(doc, r.fuzzy);
+
   // Indica que o horario foi calculado depois
   // (leitura feita sem NTP)
   if (reconstruido) {
     doc["ts_reconstruido"] = true;
   }
 
-  char mensagem[512];
+  char mensagem[BUFFER_JSON];
 
   size_t tamanho = serializeJson(
     doc,
@@ -209,7 +251,7 @@ void iniciarServidor() {
   // Configura MQTT (TLS)
   mqttWifi.setInsecure();          // prototipo: nao valida o certificado
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setBufferSize(512);
+  mqtt.setBufferSize(BUFFER_MQTT);
   mqtt.setSocketTimeout(10);       // TLS precisa de mais tempo
 
   // Wi-Fi
@@ -392,7 +434,8 @@ bool obterUltimaLeituraEstacao(float& temperatura, float& umidadeRelativa, uint3
   return true;
 }
 
-void enfileirar(const LeituraSensor& solo, const LeituraSensor& chuva) {
+void enfileirar(uint32_t ms, const LeituraSensor& solo, const LeituraSensor& chuva,
+                const AvaliacaoFuzzy& fuzzy) {
   // Fila cheia: descarta a leitura mais antiga
   if (filaTamanho == FILA_MAX) {
     filaInicio = (filaInicio + 1) % FILA_MAX;
@@ -403,10 +446,11 @@ void enfileirar(const LeituraSensor& solo, const LeituraSensor& chuva) {
 
   int fim = (filaInicio + filaTamanho) % FILA_MAX;
 
-  fila[fim].ms = millis();
+  fila[fim].ms = ms;
   fila[fim].solo = solo;
   fila[fim].chuva = chuva;
   fila[fim].estacao = estacao;
+  fila[fim].fuzzy = fuzzy;
 
   filaTamanho++;
 

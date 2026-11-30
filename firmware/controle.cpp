@@ -1,8 +1,10 @@
 #include "controle.h"
 
 #include <Arduino.h>
-#include <Ticker.h>
 #include <driver/gpio.h>
+#include <esp_timer.h>
+#include <freertos/semphr.h>
+#include <algorithm>
 #include <cmath>
 #include "controlador_fuzzy.h"
 #include "servidor.h"
@@ -18,38 +20,65 @@ const bool BOMBA_ATIVA_EM_HIGH = true;
 // (seguranca: evita alagar o vaso se algo travar)
 const unsigned long BOMBA_MAX_MS = 10UL * 1000;
 
-// Timer independente do loop: desliga a bomba no tempo certo
-// mesmo se o loop estiver ocupado (consulta HTTP, conexao MQTT)
-Ticker timerBomba;
-
-bool bombaLigada = false;
-unsigned long bombaInicio = 0;
-unsigned long bombaDuracao = 0;
+// O loop, o Monitor Serial e o timer rodam em tarefas diferentes.
+SemaphoreHandle_t mutexBomba = nullptr;
+esp_timer_handle_t timerBomba = nullptr;
+int64_t fimPulsoUs = 0;
+int64_t ultimoComandoManualUs = -1;
 
 // Escreve no pino respeitando o nivel de acionamento do modulo
 void escreverBomba(bool ligar) {
   digitalWrite(BOMBA_PIN, (ligar == BOMBA_ATIVA_EM_HIGH) ? HIGH : LOW);
 }
 
-void desligarBomba() {
-  timerBomba.detach();
-  escreverBomba(false);
-
-  if (bombaLigada) {
-    Serial.printf(
-      "Bomba DESLIGADA (ficou %lu ms ligada)\n",
-      millis() - bombaInicio
-    );
-  }
-
-  bombaLigada = false;
+bool pulsoVencido() {
+  return fimPulsoUs != 0 && esp_timer_get_time() >= fimPulsoUs;
 }
 
-constexpr uint32_t JANELA_MINUTOS = 20;
-constexpr uint32_t JANELA_MS = JANELA_MINUTOS * 60UL * 1000;
-constexpr uint32_t INTERVALO_FUZZY_MIN = 10;
-constexpr uint32_t INTERVALO_FUZZY_MS = INTERVALO_FUZZY_MIN * 60UL * 1000;
-constexpr uint32_t PROJECAO_MIN = 10;
+void desligarNoPrazo(void*) {
+  xSemaphoreTake(mutexBomba, portMAX_DELAY);
+  // Um alarme anterior pode chegar depois de um comando manual rearmar o timer.
+  if (pulsoVencido()) {
+    escreverBomba(false);
+  }
+  xSemaphoreGive(mutexBomba);
+}
+
+enum class ResultadoPulso { Ligado, Desligado, Ignorado, Falha };
+
+ResultadoPulso acionarBomba(unsigned long duracaoMs, bool automatico, int64_t inicioAvaliacaoUs) {
+  if (mutexBomba == nullptr || timerBomba == nullptr) {
+    return ResultadoPulso::Falha;
+  }
+
+  xSemaphoreTake(mutexBomba, portMAX_DELAY);
+  const int64_t agoraUs = esp_timer_get_time();
+  if (automatico && (fimPulsoUs > agoraUs || ultimoComandoManualUs >= inicioAvaliacaoUs)) {
+    xSemaphoreGive(mutexBomba);
+    return ResultadoPulso::Ignorado;
+  }
+  if (!automatico) {
+    ultimoComandoManualUs = agoraUs;
+  }
+
+  esp_timer_stop(timerBomba);
+  fimPulsoUs = 0;
+  ResultadoPulso resultado = ResultadoPulso::Desligado;
+  if (duracaoMs > 0) {
+    const uint64_t duracaoUs = std::min(duracaoMs, BOMBA_MAX_MS) * 1000ULL;
+    const int64_t fimUs = esp_timer_get_time() + duracaoUs;
+    resultado = ResultadoPulso::Falha;
+    if (esp_timer_start_once(timerBomba, duracaoUs) == ESP_OK && esp_timer_get_time() < fimUs) {
+      fimPulsoUs = fimUs;
+      resultado = ResultadoPulso::Ligado;
+    }
+  }
+  escreverBomba(resultado == ResultadoPulso::Ligado);
+  xSemaphoreGive(mutexBomba);
+  return resultado;
+}
+
+constexpr uint32_t JANELA_MS = JANELA_TENDENCIA_MIN * 60UL * 1000;
 constexpr double VOLUME_CALIBRACAO_ML = 55.0;
 constexpr unsigned long PULSO_CALIBRACAO_MS = 3000;
 // 86 L na linha de 105 m², na mesma lâmina para a parcela de 400 cm² (0,04 m²).
@@ -58,8 +87,8 @@ constexpr double MS_POR_ML = PULSO_CALIBRACAO_MS / VOLUME_CALIBRACAO_ML;
 static_assert(DOSE_MAXIMA_ML * MS_POR_ML <= BOMBA_MAX_MS,
               "A dose maxima deve caber no limite de tempo da bomba");
 
-// Uma leitura por minuto, com espaço para as amostras antes e depois do alvo.
-constexpr int TOTAL_AMOSTRAS = JANELA_MINUTOS + 2;
+// Dois passos de histórico, com espaço para interpolar entre coletas.
+constexpr int TOTAL_AMOSTRAS = JANELA_TENDENCIA_MIN / INTERVALO_COLETA_MIN + 2;
 
 struct AmostraSolo {
   uint32_t ms;
@@ -69,8 +98,6 @@ struct AmostraSolo {
 AmostraSolo historico[TOTAL_AMOSTRAS];
 int proximaAmostra = 0;
 int amostrasValidas = 0;
-uint32_t ultimaAvaliacao = 0;
-bool jaAvaliou = false;
 
 bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
   AmostraSolo maisRecente = atual;
@@ -84,7 +111,7 @@ bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
       const float fracao = static_cast<float>(idade - JANELA_MS) / intervalo;
       const float umidadeAnterior =
         anterior.umidade + fracao * (maisRecente.umidade - anterior.umidade);
-      tendencia = (atual.umidade - umidadeAnterior) / JANELA_MINUTOS;
+      tendencia = (atual.umidade - umidadeAnterior) / JANELA_TENDENCIA_MIN;
       return true;
     }
     maisRecente = anterior;
@@ -92,65 +119,82 @@ bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
   return false;
 }
 
-void indicarIrrigacao(float umidade, float tendencia) {
+AvaliacaoFuzzy aplicarIrrigacaoFuzzy(float umidade, float tendencia) {
+  const int64_t inicioAvaliacaoUs = esp_timer_get_time();
+  const double projetada = umidade + static_cast<double>(tendencia) * INTERVALO_COLETA_MIN;
+  AvaliacaoFuzzy avaliacao;
+  avaliacao.umidadeProjetada = projetada;
+
   float temperatura;
   float umidadeAr;
   uint32_t idadeEstacaoMs;
   if (!obterUltimaLeituraEstacao(temperatura, umidadeAr, idadeEstacaoMs)) {
-    Serial.println("Fuzzy DPV | Sem amostra da estacao | NAO ACIONAR");
-    return;
+    Serial.println("Fuzzy DPV | Sem amostra da estacao | Sem pulso automatico");
+    avaliacao.estado = EstadoIrrigacao::SemEstacao;
+    return avaliacao;
   }
 
-  const double projetada = umidade + static_cast<double>(tendencia) * PROJECAO_MIN;
   const double dpv = calcularDpv(temperatura, umidadeAr);
   const DecisaoFuzzy decisao = calcularFuzzyDpv(projetada, dpv);
   const double doseMl = DOSE_MAXIMA_ML * decisao.intensidade;
   const unsigned long duracaoMs = std::lround(doseMl * MS_POR_ML);
+  avaliacao.dpvKpa = dpv;
+  avaliacao.centroide = decisao.centroide;
+  avaliacao.intensidade = decisao.intensidade;
+  avaliacao.estado = EstadoIrrigacao::SemPulso;
+  const char* acao = "Sem pulso automatico";
+  if (duracaoMs > 0) {
+    const ResultadoPulso resultado = acionarBomba(duracaoMs, true, inicioAvaliacaoUs);
+    if (resultado == ResultadoPulso::Ligado) {
+      avaliacao.estado = EstadoIrrigacao::Iniciada;
+      avaliacao.duracaoMs = duracaoMs;
+      avaliacao.volumeEstimadoMl = duracaoMs / MS_POR_ML;
+      acao = "Pulso automatico iniciado";
+    } else if (resultado == ResultadoPulso::Ignorado) {
+      avaliacao.estado = EstadoIrrigacao::Ignorada;
+      acao = "Pulso ignorado (bomba ocupada ou comando manual)";
+    } else {
+      avaliacao.estado = EstadoIrrigacao::FalhaTimer;
+      acao = "Falha ao programar o temporizador";
+    }
+  }
   Serial.printf(
     "Fuzzy DPV | Solo: %.1f %% | Projetada: %.2f %% | DPV: %.3f kPa | "
     "Ultima consulta valida ha %lu s | Centroide: %.4f | Intensidade: %.2f %% | "
-    "Dose: %.2f mL | Recomendacao: %s (%.3f s)\n",
+    "Dose calculada: %.2f mL em %.3f s | %s\n",
     umidade, projetada, dpv, static_cast<unsigned long>(idadeEstacaoMs / 1000),
-    decisao.centroide, 100.0 * decisao.intensidade, doseMl,
-    duracaoMs > 0 ? "ACIONAR" : "NAO ACIONAR", duracaoMs / 1000.0
+    decisao.centroide, 100.0 * decisao.intensidade, doseMl, duracaoMs / 1000.0, acao
   );
+  return avaliacao;
 }
 
 }  // namespace
 
-// Liga a bomba por um tempo limitado a BOMBA_MAX_MS
+// Comando manual: substitui o pulso em andamento ou desliga com B0.
 void ligarBomba(unsigned long duracaoMs) {
-  if (duracaoMs == 0) {
-    if (!bombaLigada) {
-      Serial.println("Bomba DESLIGADA");
-    }
-    desligarBomba();
-    return;
+  const ResultadoPulso resultado = acionarBomba(duracaoMs, false, 0);
+  if (resultado == ResultadoPulso::Ligado) {
+    Serial.printf("Bomba LIGADA (manual) por %lu ms\n", std::min(duracaoMs, BOMBA_MAX_MS));
+  } else if (resultado == ResultadoPulso::Desligado) {
+    Serial.println("Bomba DESLIGADA (manual)");
+  } else {
+    Serial.println("Bomba DESLIGADA (falha no temporizador)");
   }
-
-  if (duracaoMs > BOMBA_MAX_MS) {
-    duracaoMs = BOMBA_MAX_MS;
-  }
-
-  bombaDuracao = duracaoMs;
-  bombaInicio = millis();
-  bombaLigada = true;
-  escreverBomba(true);
-
-  // Desligamento garantido pelo timer
-  timerBomba.once_ms(duracaoMs, []() {
-    escreverBomba(false);
-  });
-
-  Serial.printf("Bomba LIGADA por %lu ms\n", duracaoMs);
 }
 
-// Atualiza o estado e o aviso no Monitor Serial
-// depois que o timer desligou o pino
 void verificarBomba() {
-  if (bombaLigada &&
-      millis() - bombaInicio >= bombaDuracao) {
-    desligarBomba();
+  if (mutexBomba == nullptr) {
+    return;
+  }
+  xSemaphoreTake(mutexBomba, portMAX_DELAY);
+  const bool vencido = pulsoVencido();
+  if (vencido) {
+    escreverBomba(false);
+    fimPulsoUs = 0;
+  }
+  xSemaphoreGive(mutexBomba);
+  if (vencido) {
+    Serial.println("Bomba DESLIGADA (fim do pulso)");
   }
 }
 
@@ -158,17 +202,21 @@ void iniciarControle() {
   // Carrega o nivel desligado antes de habilitar a saida.
   gpio_set_level(static_cast<gpio_num_t>(BOMBA_PIN), BOMBA_ATIVA_EM_HIGH ? 0 : 1);
   pinMode(BOMBA_PIN, OUTPUT);
+  mutexBomba = xSemaphoreCreateMutex();
+  if (mutexBomba != nullptr) {
+    esp_timer_create_args_t config{};
+    config.callback = desligarNoPrazo;
+    config.name = "bomba";
+    esp_timer_create(&config, &timerBomba);
+  }
 }
 
-void avaliarIrrigacao(uint32_t ms, float umidade) {
+AvaliacaoFuzzy avaliarIrrigacao(uint32_t ms, float umidade) {
   const AmostraSolo atual{ms, umidade};
-  if (!jaAvaliou || ms - ultimaAvaliacao >= INTERVALO_FUZZY_MS) {
-    float tendencia;
-    if (calcularTendencia(atual, tendencia)) {
-      ultimaAvaliacao = ms;
-      jaAvaliou = true;
-      indicarIrrigacao(umidade, tendencia);
-    }
+  AvaliacaoFuzzy avaliacao;
+  float tendencia;
+  if (calcularTendencia(atual, tendencia)) {
+    avaliacao = aplicarIrrigacaoFuzzy(umidade, tendencia);
   }
 
   historico[proximaAmostra] = atual;
@@ -176,4 +224,5 @@ void avaliarIrrigacao(uint32_t ms, float umidade) {
   if (amostrasValidas < TOTAL_AMOSTRAS) {
     ++amostrasValidas;
   }
+  return avaliacao;
 }

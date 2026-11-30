@@ -5,9 +5,6 @@
 #include "servidor.h"
 
 namespace {
-const unsigned long SENSOR_AMOSTRAGEM =
-  1UL * 60 * 1000;       // 1 minuto
-
 const unsigned long ESTACAO_AMOSTRAGEM =
   15UL * 60 * 1000;      // 15 minutos
 
@@ -82,13 +79,12 @@ void atenderSerial(void*) {
   }
 }
 
-void coletarLeituras() {
+void coletarLeituras(uint32_t ms) {
   LeituraSensor solo;
   LeituraSensor chuva;
-  uint32_t ms = millis();
   lerSensores(solo, chuva);
-  enfileirar(solo, chuva);
-  avaliarIrrigacao(ms, solo.percentual);
+  const AvaliacaoFuzzy fuzzy = avaliarIrrigacao(ms, solo.percentual);
+  enfileirar(ms, solo, chuva, fuzzy);
 }
 }  // namespace
 
@@ -110,8 +106,10 @@ void setup() {
     Serial.println("Serial no loop: comandos podem esperar pela rede.");
   }
 
-  Serial.println("Teste da bomba: B5 liga por 5 s, B3 liga por 3 s, B0 desliga");
-  Serial.println("Fuzzy DPV em observacao: primeira recomendacao apos 20 min de historico.");
+  Serial.println("Bomba manual: B5 liga por 5 s, B3 liga por 3 s, B0 desliga");
+  Serial.printf("Coleta e Fuzzy DPV a cada %lu min; primeira avaliacao apos %lu min de historico.\n",
+                static_cast<unsigned long>(INTERVALO_COLETA_MIN),
+                static_cast<unsigned long>(JANELA_TENDENCIA_MIN));
 
   // Inicia a consulta meteorologica
   // imediatamente no primeiro loop
@@ -160,12 +158,8 @@ void loop() {
       if (!inicializado) {
         inicializado = true;
 
-        coletarLeituras();
-
-        // Inicia os dois intervalos
-        // somente apos a coleta inicial
         unsigned long inicioColetas = millis();
-
+        coletarLeituras(inicioColetas);
         ultimaLeitura = inicioColetas;
         ultimaConsulta = inicioColetas;
       }
@@ -181,15 +175,12 @@ void loop() {
   agora = millis();
 
   // --------------------------------
-  // SENSORES LOCAIS - 1 MINUTO
+  // SENSORES LOCAIS E FUZZY
   // --------------------------------
 
-  if (agora - ultimaLeitura >=
-      SENSOR_AMOSTRAGEM) {
-
+  if (agora - ultimaLeitura >= INTERVALO_COLETA_MS) {
     ultimaLeitura = agora;
-
-    coletarLeituras();
+    coletarLeituras(agora);
   }
 
   // --------------------------------
