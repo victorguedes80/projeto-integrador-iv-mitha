@@ -5,30 +5,18 @@ import '../theme/mitha_tokens.dart';
 import 'mitha_icon.dart';
 import 'mitha_tag.dart';
 
-/// Componente Figma: Item/Irrigacao (variante Tipo).
-/// Mapeia o campo `tipo` de `GET /irrigacoes`.
-enum IrrigationType {
-  modelo('modelo'),
-  adiada('adiada'),
-  regraLocal('regra_local'),
-  semEfeito('sem_efeito');
-
-  const IrrigationType(this.api);
-  final String api;
-  static IrrigationType fromApi(String v) => values.firstWhere((e) => e.api == v, orElse: () => modelo);
-}
-
+/// Componente Figma: Item/Irrigacao (variante Tipo: Fuzzy | Sem efeito).
 class IrrigationItem extends StatelessWidget {
   const IrrigationItem({
     super.key,
-    required this.tipo,
-    required this.horarioEDuracao, // ex.: "06:12 · 12 min"
-    required this.etiqueta, // ex.: "Modelo · 87%"
+    required this.semEfeito,
+    required this.horarioEDuracao, // ex.: "06:12 · 1,1 s"
+    required this.etiqueta, // ex.: "Fuzzy · 62%"
     required this.motivo,
     this.onTap,
   });
 
-  final IrrigationType tipo;
+  final bool semEfeito;
   final String horarioEDuracao;
   final String etiqueta;
   final String motivo;
@@ -38,12 +26,9 @@ class IrrigationItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = MithaColors.of(context);
     final t = Theme.of(context).textTheme;
-    final (MithaIcons icone, Color cor, TagTone tom) = switch (tipo) {
-      IrrigationType.modelo => (MithaIcons.irrigacao, c.agua, TagTone.agua),
-      IrrigationType.adiada => (MithaIcons.chuva, c.alerta, TagTone.alerta),
-      IrrigationType.regraLocal => (MithaIcons.alerta, c.alerta, TagTone.alerta),
-      IrrigationType.semEfeito => (MithaIcons.alerta, c.erro, TagTone.erro),
-    };
+    final (icone, cor, tom) = semEfeito
+        ? (MithaIcons.alerta, c.erro, TagTone.erro)
+        : (MithaIcons.irrigacao, c.agua, TagTone.agua);
     return MithaCard(
       onTap: onTap,
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -66,7 +51,6 @@ class IrrigationItem extends StatelessWidget {
 }
 
 /// Componente Figma: Item/Alerta (variantes Severidade × Lido).
-/// Mapeia `GET /alertas`.
 enum AlertSeverity {
   info('info'),
   atencao('atencao'),
@@ -77,6 +61,14 @@ enum AlertSeverity {
   static AlertSeverity fromApi(String v) => values.firstWhere((e) => e.api == v, orElse: () => info);
 }
 
+/// Ícone de cada tipo de alerta do backend.
+MithaIcons iconeDoAlerta(String tipo) => switch (tipo) {
+      'sensor_offline' => MithaIcons.wifiOff,
+      'concluida' => MithaIcons.ok,
+      'sem_estacao' => MithaIcons.alerta,
+      _ => MithaIcons.alerta,
+    };
+
 class AlertItem extends StatelessWidget {
   const AlertItem({
     super.key,
@@ -84,7 +76,9 @@ class AlertItem extends StatelessWidget {
     required this.titulo,
     required this.descricao,
     required this.horario,
+    this.icone,
     this.lido = false,
+    this.mostrarPonto = true,
     this.onTap,
   });
 
@@ -92,23 +86,30 @@ class AlertItem extends StatelessWidget {
   final String titulo;
   final String descricao;
   final String horario;
+  final MithaIcons? icone;
   final bool lido;
+  final bool mostrarPonto;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = MithaColors.of(context);
     final t = Theme.of(context).textTheme;
-    final (MithaIcons icone, Color cor) = switch (severidade) {
-      AlertSeverity.info => (MithaIcons.info, c.agua),
-      AlertSeverity.atencao => (MithaIcons.alerta, c.alerta),
-      AlertSeverity.critico => (MithaIcons.wifiOff, c.erro),
+    final cor = switch (severidade) {
+      AlertSeverity.info => c.agua,
+      AlertSeverity.atencao => c.alerta,
+      AlertSeverity.critico => c.erro,
+    };
+    final iconePadrao = switch (severidade) {
+      AlertSeverity.info => MithaIcons.info,
+      AlertSeverity.atencao => MithaIcons.alerta,
+      AlertSeverity.critico => MithaIcons.wifiOff,
     };
     final card = MithaCard(
       borderColor: (!lido && severidade == AlertSeverity.critico) ? c.erro : null,
       onTap: onTap,
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        IconBubble(icone, color: cor),
+        IconBubble(icone ?? iconePadrao, color: cor),
         const SizedBox(width: MithaSpacing.md),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -119,7 +120,7 @@ class AlertItem extends StatelessWidget {
             Text(horario, style: t.bodySmall),
           ]),
         ),
-        if (!lido)
+        if (!lido && mostrarPonto)
           Container(
             width: 8,
             height: 8,

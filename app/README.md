@@ -1,83 +1,114 @@
-# MITHA — entrega do design para o Flutter (Passo 9)
+# App MITHA (Flutter)
 
-Ponto de partida do app gerado a partir do arquivo **Mitha Mobile App** no Figma:
-tema com as variáveis (claro e escuro), os estilos de texto, os tokens de espaçamento,
-os 16 ícones em SVG e os widgets equivalentes aos componentes. A tela **Painel**
-já vem montada como exemplo; as outras abas estão como "em construção".
+App de monitoramento da irrigação automática, seguindo as telas do Figma **Mitha Mobile App**:
+Login · Painel (com estados) · Histórico · Irrigações · Alertas · Detalhe do evento · Configurações,
+em modo claro e escuro (segue o tema do celular).
 
-> Este código não foi compilado aqui (o SDK do Flutter não estava disponível no
-> ambiente de geração). Rode `flutter analyze` ao integrar e ajuste o que aparecer.
-> O código usa `Color.withValues` e `CardThemeData`, que pedem **Flutter 3.32 ou mais recente**.
+Os dados vêm do backend em `https://mitha-broker.chilecentral.cloudapp.azure.com/api`
+(ver `../backend/README.md`). O Painel e os Alertas se atualizam sozinhos (30 s e 1 min).
+Há também um **modo demonstração** ("Ver demonstração" na tela de login) com os dados de exemplo do Figma,
+útil para apresentar sem depender do ESP32.
 
-## Como integrar
+## Requisitos
 
-1. Crie o projeto: `flutter create mitha_app` (ou use o existente).
-2. Copie `lib/` e `assets/` para dentro do projeto.
-3. Adicione as dependências (o `pub add` escolhe as versões atuais):
-   ```bash
-   flutter pub add flutter_svg fl_chart
-   # quando for ligar à API e às notificações:
-   flutter pub add http mqtt_client firebase_core firebase_messaging
-   ```
-4. Registre os ícones no `pubspec.yaml`:
-   ```yaml
-   flutter:
-     uses-material-design: true
-     assets:
-       - assets/icons/
-   ```
-5. `flutter run`.
+- Flutter **3.32 ou mais recente** (`flutter --version`)
+- Android Studio (para o emulador e o SDK do Android) ou um celular Android com depuração USB
 
-## Mapeamento Figma → Flutter
+## Primeira vez (gerar as pastas android/ e ios/)
 
-| Figma | Flutter |
+O repositório guarda só o código (`lib/`, `assets/`, `test/`, `pubspec.yaml`). As pastas de plataforma
+são geradas pelo Flutter:
+
+```bash
+cd app
+flutter create --org br.mitha --project-name mitha --platforms android,ios .
+flutter pub get
+```
+
+O `flutter create .` **não sobrescreve** os arquivos que já existem; só cria os que faltam.
+
+### Permissão de internet no Android
+
+Abra `android/app/src/main/AndroidManifest.xml` e confira se existe, antes de `<application`, a linha:
+
+```xml
+<uses-permission android:name="android.permission.INTERNET"/>
+```
+
+Se não existir, acrescente. Sem ela, o app instalado pelo APK não acessa a API (no `flutter run` funciona
+porque o modo debug já inclui a permissão).
+
+## Rodar
+
+```bash
+flutter run                      # no emulador ou celular conectado
+flutter test                     # testes dos modelos e do modo demonstração
+```
+
+Para apontar para outro servidor sem mexer no código:
+
+```bash
+flutter run --dart-define=API_URL=https://outro-dominio/api
+```
+
+## Gerar o APK para instalar no celular
+
+```bash
+flutter build apk --release
+```
+
+O arquivo sai em `build/app/outputs/flutter-apk/app-release.apk`. Envie para o celular e instale
+(o Android pede para permitir "instalar apps desconhecidos").
+
+## Login
+
+As contas são criadas no servidor (não há cadastro pelo app):
+
+```bash
+docker compose exec backend python -m app.criar_usuario seu@email
+```
+
+## Estrutura
+
+```
+lib/
+  main.dart                 tema claro/escuro, decide entre Login e o app
+  state/sessao.dart         token salvo, API real ou demonstração, sair
+  api/
+    mitha_api.dart          cliente HTTP do backend
+    demo_api.dart           dados de exemplo (modo demonstração)
+    models.dart             modelos das respostas da API
+  screens/
+    login_screen.dart       00_Login
+    shell.dart              barra inferior (NavBar) com contador de alertas
+    painel_screen.dart      01_Painel
+    historico_screen.dart   02_Histórico
+    irrigacoes_screen.dart  03_Irrigações
+    alertas_screen.dart     04_Alertas
+    configuracoes_screen.dart 05_Configurações
+    detalhe_screen.dart     06_Detalhe do evento
+  widgets/                  componentes do Figma (SensorCard, StatusCard, IrrigationItem, AlertItem, Tag...)
+  theme/                    variáveis e estilos de texto do Figma
+  util/formatos.dart        números e datas em português
+assets/icons/               ícones exportados do Figma (SVG)
+```
+
+## Mapeamento Figma → código
+
+| Figma | Código |
 |---|---|
-| Coleção **Cores** (modos Claro/Escuro) | `MithaColors.claro` / `MithaColors.escuro` (`ThemeExtension`) + `ColorScheme` |
-| Estilos de texto `Valor/Grande`, `Título/Tela`, `Título/Card`, `Corpo`, `Legenda` | `headlineMedium`, `titleLarge`, `titleMedium`, `bodyMedium`, `bodySmall` |
-| Coleção **Dimensões** (`espacamento/*`, `raio/*`) | `MithaSpacing`, `MithaRadius` |
-| Camada "Fundo (16%)" | `MithaColors.tint(cor)` |
-| `icon/*` | `MithaIcon(MithaIcons.x, color:)` + `assets/icons/*.svg` |
-| Card/Sensor (Normal, Atenção, Erro, Sem dados) | `SensorCard(estado: SensorState.x)` |
-| Card/StatusSistema (5 estados) | `StatusCard(estado: SystemState.x)` |
-| Item/Irrigacao (Modelo, Adiada, Regra local, Sem efeito) | `IrrigationItem(tipo: IrrigationType.x)` |
-| Item/Alerta (Severidade × Lido) | `AlertItem(severidade:, lido:)` |
-| Tag (5 tons) | `MithaTag(texto, tone: TagTone.x)` |
-| Badge/Conexao | `ConnectionBadge(online:)` |
-| Chip/Periodo | `ChoiceChip` (estilo em `chipTheme`) |
-| Switch | `Switch` (estilo em `switchTheme`) |
-| Seletor/Sensor | `DropdownMenu` |
-| NavBar / NavItem | `NavigationBar` (estilo em `navigationBarTheme`) |
-| AppBar (Principal / Com voltar) | `AppBar` (estilo em `appBarTheme`) |
-| Notificação/Push | `firebase_messaging` (payload descrito abaixo) |
-| Auto Layout vertical/horizontal | `Column` / `Row` com `SizedBox(MithaSpacing.x)` |
-| Gráfico do Histórico | `fl_chart` `LineChart` + faixas de irrigação (`RangeAnnotations`) |
+| Coleção Cores (Claro/Escuro) | `MithaColors` + `buildMithaTheme` |
+| Estilos de texto | `TextTheme` (headlineMedium, titleLarge, titleMedium, bodyMedium, bodySmall) |
+| Card/StatusSistema (Em espera, Irrigando, Sem dados do clima, Offline) | `StatusCard` |
+| Card/Sensor (Normal, Atenção, Erro, Sem dados) | `SensorCard` |
+| Item/Irrigacao (Fuzzy, Sem efeito) | `IrrigationItem` |
+| Item/Alerta (Severidade × Lido) | `AlertItem` |
+| Tag, Badge/Conexao | `MithaTag`, `ConnectionBadge` |
+| Chip/Periodo, Seletor/Sensor, Switch | `ChoiceChip`, `DropdownMenu`, `Switch` (estilizados no tema) |
+| NavBar | `NavigationBar` em `shell.dart` |
 
-Os valores de enum (`em_espera`, `regra_local`, `critico`…) batem com os campos da API
-via `fromApi()`.
+## Ainda não incluído
 
-## Dados de cada tela
-
-As mesmas informações estão nas **anotações do Dev Mode** de cada tela na página `Telas`.
-
-| Tela | Endpoints |
-|---|---|
-| 00_Login | `POST /auth/login` → token; depois `POST /dispositivos/fcm-token` |
-| 01_Painel | `GET /status`, `GET /leituras/ultima`, `GET /dispositivo`; atualização por MQTT (WebSocket) ou polling de 30 s |
-| 02_Histórico | `GET /historico?sensor=&periodo=dia\|semana\|safra`, `GET /irrigacoes?inicio=&fim=` |
-| 03_Irrigações | `GET /irrigacoes?periodo=semana` |
-| 04_Alertas | `GET /alertas`, `POST /alertas/{id}/lido`, `POST /alertas/lidos` |
-| 05_Configurações | `GET /dispositivo`, `GET\|PUT /cultura/fase`, `GET\|PUT /preferencias/notificacoes` |
-| 06_Detalhe do evento | `GET /alertas/{id}`, `GET /historico?inicio=&fim=`, `GET /leituras?em=` |
-| 07_Notificações | FCM `data`: `{tipo, alerta_id, rota}` — toque abre a rota |
-
-## Ícones
-
-`assets/icons/`: gota, chuva, termometro, umidade_ar, irrigacao, wifi_off, alerta, ok,
-info, relogio, engrenagem, voltar, painel, historico, sino, seta. Traço de 2 px em grade de 24 px;
-a cor vem do `colorFilter` do `MithaIcon`, então o mesmo arquivo serve para qualquer cor.
-
-## Dev Mode
-
-No Figma, ative **Dev Mode** (Shift + D) e selecione qualquer elemento para ver medidas,
-espaçamentos, a variável de cor ligada e o estilo de texto. As anotações de API aparecem
-em cada tela.
+- **Notificações push** (Firebase Cloud Messaging): o backend já está pronto para enviar; falta criar o
+  projeto no Firebase, adicionar `firebase_core`/`firebase_messaging` e registrar o token em
+  `POST /dispositivos/fcm-token`.

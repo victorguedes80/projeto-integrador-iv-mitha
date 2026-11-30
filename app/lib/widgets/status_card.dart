@@ -9,8 +9,7 @@ import 'mitha_icon.dart';
 enum SystemState {
   emEspera('em_espera'),
   irrigando('irrigando'),
-  adiada('adiada'),
-  modoLocal('modo_local'),
+  semDadosClima('sem_dados_clima'),
   offline('offline');
 
   const SystemState(this.api);
@@ -34,8 +33,7 @@ class StatusCard extends StatelessWidget {
     final (MithaIcons icone, Color cor, bool destacar) = switch (estado) {
       SystemState.emEspera => (MithaIcons.ok, c.primaria, false),
       SystemState.irrigando => (MithaIcons.irrigacao, c.agua, false),
-      SystemState.adiada => (MithaIcons.chuva, c.alerta, false),
-      SystemState.modoLocal => (MithaIcons.alerta, c.alerta, true),
+      SystemState.semDadosClima => (MithaIcons.alerta, c.alerta, true),
       SystemState.offline => (MithaIcons.wifiOff, c.erro, true),
     };
 
