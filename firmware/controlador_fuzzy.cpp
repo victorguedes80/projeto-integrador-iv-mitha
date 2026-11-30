@@ -1,104 +1,103 @@
 #include "controlador_fuzzy.h"
 
-#include <Fuzzy.h>
 #include <algorithm>
 #include <cmath>
 
 namespace {
-enum Saida { DESLIGADA, CURTA, LONGA };
+enum Saida { NULA, BAIXA, MODERADA, ALTA, MUITO_ALTA, TOTAL_SAIDAS };
 
-// Reproduz a interpolação entre amostras do universo do scikit-fuzzy.
-void calcularPertinencias(FuzzySet (&conjuntos)[3], double entrada,
-                          double minimo, double maximo, int pontos) {
-  const double valor = std::max(minimo, std::min(maximo, entrada));
-  const double passo = (maximo - minimo) / (pontos - 1);
-  const int indice = std::min(static_cast<int>((valor - minimo) / passo), pontos - 2);
-  const double esquerda = minimo + indice * passo;
-  const double direita = esquerda + passo;
-  const float fracao = static_cast<float>((valor - esquerda) / passo);
+constexpr double PASSO_SAIDA = 0.25;
+constexpr double LIMIAR_NULO = 0.125;
+constexpr int PONTOS_SAIDA = 101;
 
-  for (FuzzySet& conjunto : conjuntos) {
-    conjunto.calculatePertinence(esquerda);
-    const float inicial = conjunto.getPertinence();
-    conjunto.calculatePertinence(direita);
-    const float final = conjunto.getPertinence();
-    conjunto.reset();
-    conjunto.setPertinence(inicial + fracao * (final - inicial));
-  }
+double limitarUnidade(double valor) {
+  return std::max(0.0, std::min(1.0, valor));
 }
 
-struct ControladorFuzzy {
-  FuzzyOutput tempo{1};
+void calcularPertinencias(double valor, double baixo, double medio, double alto,
+                          double (&graus)[3]) {
+  const double subida = limitarUnidade((valor - baixo) / (medio - baixo));
+  const double descida = limitarUnidade((alto - valor) / (alto - medio));
+  graus[0] = 1.0 - subida;
+  graus[1] = std::min(subida, descida);
+  graus[2] = 1.0 - descida;
+}
 
-  // Mesmos pontos de src/scripts/controladores.py.
-  FuzzySet erros[3] = {
-    {-10.0f, -10.0f, -1.60f, 0.0f},  // excesso
-    {-1.60f, 0.0f, 3.0f, 5.07f},    // transição
-    {0.0f, 3.0f, 27.0f, 27.0f},     // déficit
-  };
-  FuzzySet tendencias[3] = {
-    {-0.18050f, -0.18050f, -0.010f, 0.0f},  // diminuindo
-    {-0.010f, 0.0f, 0.0f, 0.009f},          // estável
-    {0.0f, 0.009f, 0.8720f, 0.8720f},       // aumentando
-  };
-  FuzzySet tempos[3] = {
-    {0.0f, 0.0f, 0.0f, 10.0f},
-    {0.0f, 10.0f, 10.0f, 20.0f},
-    // eFLL 1.5.1 soma massa de singleton no extremo de um triângulo
-    // com B = C = D. Um platô de um ULP preserva a rampa e evita isso.
-    {10.0f, std::nextafter(30.0f, 0.0f), 30.0f, 30.0f},
-  };
+double pertinenciaAgregada(double x, const double (&cortes)[TOTAL_SAIDAS]) {
+  double agregada = 0.0;
+  for (int i = 0; i < TOTAL_SAIDAS; ++i) {
+    const double pertinencia = 1.0 - std::abs(x - i * PASSO_SAIDA) / PASSO_SAIDA;
+    agregada = std::max(agregada, std::min(cortes[i], pertinencia));
+  }
+  return agregada;
+}
 
-  FuzzyRuleAntecedent antecedentes[9];
-  FuzzyRuleConsequent consequentes[3];
-  FuzzyRule regras[9];
-
-  ControladorFuzzy() {
-    for (int i = 0; i < 3; ++i) {
-      tempo.addFuzzySet(&tempos[i]);
-      consequentes[i].addOutput(&tempos[i]);
-    }
-
-    constexpr Saida saidas[3][3] = {
-      {DESLIGADA, DESLIGADA, DESLIGADA},
-      {DESLIGADA, DESLIGADA, DESLIGADA},
-      {LONGA, LONGA, CURTA},
-    };
-    for (int e = 0; e < 3; ++e) {
-      for (int d = 0; d < 3; ++d) {
-        int i = e * 3 + d;
-        antecedentes[i].joinWithAND(&erros[e], &tendencias[d]);
-        regras[i] = FuzzyRule(i + 1, &antecedentes[i], &consequentes[saidas[e][d]]);
+double calcularCentroide(const double (&cortes)[TOTAL_SAIDAS]) {
+  // Mesma malha do scikit-fuzzy, acrescida das interseções com cada corte.
+  double pontos[PONTOS_SAIDA + 2 * TOTAL_SAIDAS];
+  int total = 0;
+  for (int i = 0; i < PONTOS_SAIDA; ++i) {
+    pontos[total++] = static_cast<double>(i) / (PONTOS_SAIDA - 1);
+  }
+  for (int i = 0; i < TOTAL_SAIDAS; ++i) {
+    if (cortes[i] > 0.0 && cortes[i] < 1.0) {
+      const double pico = i * PASSO_SAIDA;
+      const double largura = (1.0 - cortes[i]) * PASSO_SAIDA;
+      if (i != NULA) {
+        pontos[total++] = pico - largura;
+      }
+      if (i != MUITO_ALTA) {
+        pontos[total++] = pico + largura;
       }
     }
   }
+  std::sort(pontos, pontos + total);
 
-  float centroide(float umidade, float dh20min) {
-    calcularPertinencias(erros, 27.0 - umidade, -10.0, 27.0, 4701);
-    calcularPertinencias(tendencias, dh20min, -0.18050, 0.8720, 3196);
-    tempo.resetFuzzySets();
-    for (FuzzyRule& regra : regras) {
-      regra.evaluateExpression();
-    }
-    tempo.truncate();
-    return tempo.getCrispOutput();
+  double area = 0.0;
+  double momento = 0.0;
+  double anterior = pertinenciaAgregada(pontos[0], cortes);
+  for (int i = 1; i < total; ++i) {
+    const double atual = pertinenciaAgregada(pontos[i], cortes);
+    const double dx = pontos[i] - pontos[i - 1];
+    const double areaSegmento = dx * (anterior + atual) / 2.0;
+    area += areaSegmento;
+    momento += pontos[i - 1] * areaSegmento + dx * dx * (anterior + 2.0 * atual) / 6.0;
+    anterior = atual;
   }
-};
+  return area > 0.0 ? momento / area : 0.0;
+}
 }  // namespace
 
-DecisaoFuzzy calcularFuzzy(float umidade, float dh20min) {
-  if (!std::isfinite(umidade) || !std::isfinite(dh20min)) {
-    return {0.0f, 0};
+double calcularDpv(double temperaturaC, double umidadeAr) {
+  const double saturacao = 0.6108 * std::exp(17.27 * temperaturaC / (temperaturaC + 237.3));
+  return saturacao * (1.0 - umidadeAr / 100.0);
+}
+
+DecisaoFuzzy calcularFuzzyDpv(double umidadeProjetada, double dpvKpa) {
+  if (!std::isfinite(umidadeProjetada) || !std::isfinite(dpvKpa)) {
+    return {0.0, 0.0};
   }
 
-  static ControladorFuzzy controlador;
-  const float centroide = controlador.centroide(umidade, dh20min);
+  // Mesmas funções de pertinência e regras de src/scripts/controladores.py.
+  double solo[3];
+  double dpv[3];
+  calcularPertinencias(umidadeProjetada, 20.17, 22.79, 25.44, solo);
+  calcularPertinencias(dpvKpa, 0.45, 1.07, 2.24, dpv);
+  constexpr Saida regras[3][3] = {
+    {MODERADA, ALTA, MUITO_ALTA},
+    {NULA, BAIXA, MODERADA},
+    {NULA, NULA, NULA},
+  };
 
-  if (centroide <= 5.0f) {
-    return {centroide, 0};
+  double cortes[TOTAL_SAIDAS] = {};
+  for (int s = 0; s < 3; ++s) {
+    for (int d = 0; d < 3; ++d) {
+      const Saida saida = regras[s][d];
+      cortes[saida] = std::max(cortes[saida], std::min(solo[s], dpv[d]));
+    }
   }
-  if (centroide <= 20.0f) {
-    return {centroide, 10};
-  }
-  return {centroide, 30};
+
+  const double centroide = calcularCentroide(cortes);
+  const double intensidade = limitarUnidade((centroide - LIMIAR_NULO) / (1.0 - LIMIAR_NULO));
+  return {centroide, intensidade};
 }

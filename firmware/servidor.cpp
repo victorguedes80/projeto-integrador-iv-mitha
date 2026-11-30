@@ -6,6 +6,7 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <cmath>
 #include "relogio.h"
 #include "secrets.h"
 #include "sensores.h"
@@ -338,17 +339,21 @@ bool consultarMeteo() {
     return false;
   }
 
+  const float temperatura = tempJson.as<float>();
+  const float umidadeRelativa = umidJson.as<float>();
+  if (!std::isfinite(temperatura) || temperatura <= -237.3f ||
+      !std::isfinite(umidadeRelativa) || umidadeRelativa < 0.0f || umidadeRelativa > 100.0f) {
+    Serial.println("Temperatura ou umidade meteorologica invalida");
+    return false;
+  }
+
   // Atualiza somente com resposta valida
   estacao.ts = tsDados;
   estacao.tsConsulta = tsConsulta;
   estacao.msConsulta = msConsulta;
 
-  estacao.temperatura =
-    tempJson.as<float>();
-
-  estacao.umidadeRelativa =
-    umidJson.as<float>();
-
+  estacao.temperatura = temperatura;
+  estacao.umidadeRelativa = umidadeRelativa;
   estacao.disponivel = true;
 
   Serial.println("\n--- Open-Meteo ---");
@@ -373,6 +378,17 @@ bool consultarMeteo() {
     estacao.umidadeRelativa
   );
 
+  return true;
+}
+
+bool obterUltimaLeituraEstacao(float& temperatura, float& umidadeRelativa, uint32_t& idadeMs) {
+  if (!estacao.disponivel) {
+    return false;
+  }
+
+  temperatura = estacao.temperatura;
+  umidadeRelativa = estacao.umidadeRelativa;
+  idadeMs = millis() - estacao.msConsulta;
   return true;
 }
 

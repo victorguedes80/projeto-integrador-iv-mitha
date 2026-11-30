@@ -111,7 +111,7 @@ void setup() {
   }
 
   Serial.println("Teste da bomba: B5 liga por 5 s, B3 liga por 3 s, B0 desliga");
-  Serial.println("Fuzzy em observacao: resultado apos 20 min de historico.");
+  Serial.println("Fuzzy DPV em observacao: primeira recomendacao apos 20 min de historico.");
 
   // Inicia a consulta meteorologica
   // imediatamente no primeiro loop

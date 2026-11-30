@@ -3,7 +3,9 @@
 #include <Arduino.h>
 #include <Ticker.h>
 #include <driver/gpio.h>
+#include <cmath>
 #include "controlador_fuzzy.h"
+#include "servidor.h"
 
 namespace {
 // Bomba: GPIO 23 -> IN do modulo rele
@@ -45,6 +47,17 @@ void desligarBomba() {
 
 constexpr uint32_t JANELA_MINUTOS = 20;
 constexpr uint32_t JANELA_MS = JANELA_MINUTOS * 60UL * 1000;
+constexpr uint32_t INTERVALO_FUZZY_MIN = 10;
+constexpr uint32_t INTERVALO_FUZZY_MS = INTERVALO_FUZZY_MIN * 60UL * 1000;
+constexpr uint32_t PROJECAO_MIN = 10;
+constexpr double VOLUME_CALIBRACAO_ML = 55.0;
+constexpr unsigned long PULSO_CALIBRACAO_MS = 3000;
+// 86 L na linha de 105 m², na mesma lâmina para a parcela de 400 cm² (0,04 m²).
+constexpr double DOSE_MAXIMA_ML = 86.0 * (0.04 / 105.0) * 1000.0;
+constexpr double MS_POR_ML = PULSO_CALIBRACAO_MS / VOLUME_CALIBRACAO_ML;
+static_assert(DOSE_MAXIMA_ML * MS_POR_ML <= BOMBA_MAX_MS,
+              "A dose maxima deve caber no limite de tempo da bomba");
+
 // Uma leitura por minuto, com espaço para as amostras antes e depois do alvo.
 constexpr int TOTAL_AMOSTRAS = JANELA_MINUTOS + 2;
 
@@ -56,6 +69,8 @@ struct AmostraSolo {
 AmostraSolo historico[TOTAL_AMOSTRAS];
 int proximaAmostra = 0;
 int amostrasValidas = 0;
+uint32_t ultimaAvaliacao = 0;
+bool jaAvaliou = false;
 
 bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
   AmostraSolo maisRecente = atual;
@@ -75,6 +90,30 @@ bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
     maisRecente = anterior;
   }
   return false;
+}
+
+void indicarIrrigacao(float umidade, float tendencia) {
+  float temperatura;
+  float umidadeAr;
+  uint32_t idadeEstacaoMs;
+  if (!obterUltimaLeituraEstacao(temperatura, umidadeAr, idadeEstacaoMs)) {
+    Serial.println("Fuzzy DPV | Sem amostra da estacao | NAO ACIONAR");
+    return;
+  }
+
+  const double projetada = umidade + static_cast<double>(tendencia) * PROJECAO_MIN;
+  const double dpv = calcularDpv(temperatura, umidadeAr);
+  const DecisaoFuzzy decisao = calcularFuzzyDpv(projetada, dpv);
+  const double doseMl = DOSE_MAXIMA_ML * decisao.intensidade;
+  const unsigned long duracaoMs = std::lround(doseMl * MS_POR_ML);
+  Serial.printf(
+    "Fuzzy DPV | Solo: %.1f %% | Projetada: %.2f %% | DPV: %.3f kPa | "
+    "Ultima consulta valida ha %lu s | Centroide: %.4f | Intensidade: %.2f %% | "
+    "Dose: %.2f mL | Recomendacao: %s (%.3f s)\n",
+    umidade, projetada, dpv, static_cast<unsigned long>(idadeEstacaoMs / 1000),
+    decisao.centroide, 100.0 * decisao.intensidade, doseMl,
+    duracaoMs > 0 ? "ACIONAR" : "NAO ACIONAR", duracaoMs / 1000.0
+  );
 }
 
 }  // namespace
@@ -123,13 +162,13 @@ void iniciarControle() {
 
 void avaliarIrrigacao(uint32_t ms, float umidade) {
   const AmostraSolo atual{ms, umidade};
-  float tendencia;
-  if (calcularTendencia(atual, tendencia)) {
-    const DecisaoFuzzy decisao = calcularFuzzy(umidade, tendencia);
-    Serial.printf(
-      "Fuzzy | Solo: %.1f %% | Tendencia: %.4f p.p./min | Centroide: %.3f min | Sugestao: %d min\n",
-      umidade, tendencia, decisao.centroide, decisao.minutos
-    );
+  if (!jaAvaliou || ms - ultimaAvaliacao >= INTERVALO_FUZZY_MS) {
+    float tendencia;
+    if (calcularTendencia(atual, tendencia)) {
+      ultimaAvaliacao = ms;
+      jaAvaliou = true;
+      indicarIrrigacao(umidade, tendencia);
+    }
   }
 
   historico[proximaAmostra] = atual;

@@ -294,7 +294,9 @@ O firmware segue este ciclo:
    - **chuva/molhamento**: pinos AO 39 e DO 26.
 4. Monta um JSON com as leituras e publica no tópico `irrigacao/esp32-01/dados`.
 5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar.
-6. Após 20 minutos de histórico, registra no Monitor Serial o centroide e a sugestão fuzzy de 0, 10 ou 30 minutos.
+6. Após 20 minutos de histórico, o Fuzzy DPV projeta a umidade do solo para 10 minutos à frente, calcula o DPV do ar e recomenda no Monitor Serial se deve irrigar e por quantos segundos. A decisão se repete a cada `INTERVALO_FUZZY_MIN` (10 minutos por padrão, em `firmware/controle.cpp`). Se a estação ficar indisponível, usa a última amostra válida em memória. Antes da primeira amostra válida, indica que a bomba deve ficar desligada.
+
+Para a parcela de 400 cm², a intensidade de 100% corresponde a 32,76 mL, a mesma lâmina de 86 L na linha de 105 m². A calibração da bomba é de 55 mL em 3 s. O Monitor Serial informa a dose e a duração recomendadas (cerca de 1,79 s a 100%). O relé é acionado pelos [comandos manuais](firmware/teste_bomba.md).
 
 Exemplo de mensagem publicada:
 
@@ -342,7 +344,7 @@ Usuários e permissões:
 
 1. Instale na IDE do Arduino:
    - o pacote de placas **esp32 by Espressif**;
-   - as bibliotecas **PubSubClient**, **ArduinoJson** (v7) e **eFLL** (1.5.1).
+   - as bibliotecas **PubSubClient** e **ArduinoJson** (v7).
 2. Em `firmware/`, copie `secrets.example.h` para `secrets.h` e preencha os valores:
 
    | Constante | Conteúdo |

@@ -1,9 +1,12 @@
 #pragma once
 
 struct DecisaoFuzzy {
-  float centroide;
-  int minutos;
+  double centroide;
+  double intensidade;
 };
 
-// Umidade em %, tendência em pontos percentuais por minuto.
-DecisaoFuzzy calcularFuzzy(float umidade, float dh20min);
+// Temperatura em °C, umidade relativa do ar em %, DPV em kPa.
+double calcularDpv(double temperaturaC, double umidadeAr);
+
+// Usa a umidade projetada do solo em % e devolve a intensidade aplicada entre 0 e 1.
+DecisaoFuzzy calcularFuzzyDpv(double umidadeProjetada, double dpvKpa);
