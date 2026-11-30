@@ -1,0 +1,196 @@
+"""Rotas da API consumidas pelo app (mesmos nomes das anotações do Figma)."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from . import auth, config, regras, repositorio as repo
+
+publico = APIRouter()
+rotas = APIRouter(dependencies=[Depends(auth.usuario_atual)])
+
+
+def agora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------- públicas
+
+@publico.get("/saude")
+def saude():
+    ultima = repo.ultima_recebida()
+    return {"ok": True, "ultima_leitura": ultima["recebido_em"] if ultima else None}
+
+
+class Login(BaseModel):
+    email: str
+    senha: str
+
+
+@publico.post("/auth/login")
+def fazer_login(dados: Login):
+    token = auth.login(dados.email, dados.senha)
+    if token is None:
+        raise HTTPException(401, "E-mail ou senha incorretos")
+    return {"token": token, "expira_em_dias": config.SESSAO_DIAS}
+
+
+# ---------------------------------------------------------------- Painel
+
+@rotas.get("/status")
+def status():
+    """Card/StatusSistema: em_espera | irrigando | sem_dados_clima | offline."""
+    s = regras.calcular_status(repo.ultima_recebida(), repo.ultima_decisao(), agora(),
+                               config.OFFLINE_APOS_MIN, config.INTERVALO_FUZZY_MIN)
+    return {**s, "atualizado_em": agora()}
+
+
+@rotas.get("/leituras/ultima")
+def leitura_ultima():
+    r = repo.ultima_leitura()
+    if r is None:
+        raise HTTPException(404, "Nenhuma leitura ainda")
+    return r
+
+
+@rotas.get("/dispositivo")
+def dispositivo():
+    r = repo.ultima_recebida()
+    online = bool(r) and agora() - r["recebido_em"] <= timedelta(minutes=config.OFFLINE_APOS_MIN)
+    return {"id": r["dispositivo"] if r else None, "online": online,
+            "ultima_leitura": r["recebido_em"] if r else None}
+
+
+# ---------------------------------------------------------------- Histórico
+
+PERIODOS = {"dia": (timedelta(days=1), "10 minutes"),
+            "semana": (timedelta(days=7), "1 hour"),
+            "safra": (timedelta(days=120), "1 day")}
+
+
+@rotas.get("/historico")
+def historico(sensor: Literal["umidade_solo", "chuva", "temperatura", "umidade_ar"] = "umidade_solo",
+              periodo: Literal["dia", "semana", "safra"] = "semana",
+              inicio: datetime | None = None, fim: datetime | None = None):
+    duracao, passo = PERIODOS[periodo]
+    fim = fim or agora()
+    inicio = inicio or fim - duracao
+    return {
+        "sensor": sensor, "periodo": periodo, "inicio": inicio, "fim": fim,
+        "pontos": repo.serie(sensor, inicio, fim, passo),
+        "resumo": repo.resumo(sensor, inicio, fim),
+        "irrigacoes": [{"t": i["ts"], "dose_ml": i["dose_ml"]} for i in repo.irrigacoes(inicio, fim)],
+    }
+
+
+@rotas.get("/leituras")
+def leitura_no_momento(em: datetime):
+    r = repo.leituras_no_momento(em)
+    if r is None:
+        raise HTTPException(404, "Nenhuma leitura")
+    return r
+
+
+# ---------------------------------------------------------------- Irrigações
+
+@rotas.get("/irrigacoes")
+def irrigacoes(periodo: Literal["dia", "semana", "safra"] = "semana"):
+    fim = agora()
+    inicio = fim - PERIODOS[periodo][0]
+    itens = repo.irrigacoes(inicio, fim)
+    for i in itens:
+        i["tipo"] = "sem_efeito" if i["sem_efeito"] else "fuzzy"
+        i["rotulo"] = "Sem efeito" if i["sem_efeito"] else f"Fuzzy · {round(100 * (i['intensidade'] or 0))}%"
+    return {
+        "resumo": {"quantidade": len(itens), "total_ml": round(sum(i["dose_ml"] or 0 for i in itens), 1)},
+        "itens": itens,
+    }
+
+
+@rotas.get("/decisoes")
+def decisoes(horas: int = 24):
+    fim = agora()
+    return repo.decisoes(fim - timedelta(hours=horas), fim)
+
+
+# ---------------------------------------------------------------- Alertas
+
+@rotas.get("/alertas")
+def alertas(limite: int = 100):
+    lista = repo.listar_alertas(limite)
+    return {"nao_lidos": sum(1 for a in lista if not a["lido"]), "itens": lista}
+
+
+@rotas.get("/alertas/{alerta_id}")
+def alerta(alerta_id: int):
+    a = repo.obter_alerta(alerta_id)
+    if a is None:
+        raise HTTPException(404, "Alerta não encontrado")
+    decisao = repo.obter_decisao(a["decisao_id"]) if a["decisao_id"] else None
+    momento = decisao["ts"] if decisao else a["criado_em"]
+    janela = (momento - timedelta(hours=2), momento + timedelta(hours=2))
+    return {
+        "alerta": a,
+        "decisao": decisao,
+        "leituras_no_momento": repo.leituras_no_momento(momento),
+        "grafico": repo.serie("umidade_solo", janela[0], janela[1], "5 minutes"),
+    }
+
+
+@rotas.post("/alertas/{alerta_id}/lido")
+def marcar_lido(alerta_id: int):
+    return {"alterados": repo.marcar_lido(alerta_id)}
+
+
+@rotas.post("/alertas/lidos")
+def marcar_todos():
+    return {"alterados": repo.marcar_lido()}
+
+
+# ---------------------------------------------------------------- Configurações
+
+class Preferencias(BaseModel):
+    sensor_offline: bool | None = None
+    leitura_anormal: bool | None = None
+    sem_efeito: bool | None = None
+    sem_estacao: bool | None = None
+    concluida: bool | None = None
+
+
+@rotas.get("/preferencias/notificacoes")
+def ler_preferencias():
+    return repo.preferencias()
+
+
+@rotas.put("/preferencias/notificacoes")
+def salvar_preferencias(p: Preferencias):
+    repo.salvar_preferencias({k: v for k, v in p.model_dump().items() if v is not None})
+    return repo.preferencias()
+
+
+class Fase(BaseModel):
+    fase: Literal["muda", "floracao", "frutificacao"]
+
+
+@rotas.get("/cultura/fase")
+def ler_fase():
+    return {"fase": repo.obter_config("fase_cultura")}
+
+
+@rotas.put("/cultura/fase")
+def salvar_fase(f: Fase):
+    repo.salvar_config("fase_cultura", f.fase)
+    return {"fase": f.fase}
+
+
+class TokenFcm(BaseModel):
+    token: str = Field(min_length=10)
+
+
+@rotas.post("/dispositivos/fcm-token")
+def registrar_fcm(t: TokenFcm, usuario_id: int = Depends(auth.usuario_atual)):
+    repo.salvar_fcm_token(t.token, usuario_id)
+    return {"ok": True}

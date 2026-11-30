@@ -1,0 +1,7 @@
+fastapi>=0.115
+uvicorn>=0.30
+paho-mqtt>=2.1
+psycopg[binary]>=3.2
+psycopg-pool>=3.2
+# Push (opcional): só é carregado se FIREBASE_CREDENCIAIS estiver configurado
+firebase-admin>=6.5
