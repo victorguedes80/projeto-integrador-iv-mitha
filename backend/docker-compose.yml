@@ -1,0 +1,33 @@
+# Backend do MITHA na VM da Azure (ao lado do HiveMQ, que já roda em outro container).
+# Subir:     docker compose up -d --build
+# Logs:      docker compose logs -f backend
+services:
+  backend:
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    mem_limit: 256m
+    volumes:
+      - ./segredos:/segredos:ro          # firebase.json (opcional, para push)
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data                 # certificados HTTPS (Let's Encrypt)
+      - caddy_config:/config
+    depends_on:
+      - backend
+
+volumes:
+  caddy_data:
+  caddy_config:

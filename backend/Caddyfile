@@ -1,0 +1,7 @@
+# HTTPS automático (Let's Encrypt) para a API em https://<DOMINIO>/api
+{$DOMINIO} {
+	handle_path /api/* {
+		reverse_proxy backend:8000
+	}
+	respond "MITHA" 200
+}
