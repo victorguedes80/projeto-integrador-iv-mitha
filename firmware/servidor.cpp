@@ -7,14 +7,18 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <cmath>
+#include <cstring>
+#include <esp_eap_client.h>
+#include <esp_wifi.h>
 #include "controle.h"
+#include "eduroam_ca.h"
 #include "relogio.h"
 #include "secrets.h"
 #include "sensores.h"
 
 namespace {
-const char* ssid = WIFI_SSID; //  rede de 2.4ghz
-const char* password = WIFI_PASS;
+constexpr char SSID_EDUROAM[] = "eduroam";
+constexpr char DOMINIO_EDUROAM[] = "eduroam.ufc.br";
 
 // Broker HiveMQ na Azure (TLS)
 const char* MQTT_HOST = MQTT_HOST_S;
@@ -75,6 +79,54 @@ const int ENVIOS_POR_LOOP = 5;
 Registro fila[FILA_MAX];
 int filaInicio = 0;
 int filaTamanho = 0;
+
+bool iniciarEduroam() {
+#if defined(EDUROAM_IDENTITY) && defined(EDUROAM_PASSWORD)
+  static constexpr char identidade[] = EDUROAM_IDENTITY;
+  static constexpr char senha[] = EDUROAM_PASSWORD;
+  if (identidade[0] != '\0' && senha[0] != '\0') {
+    const auto* identidadeEap = reinterpret_cast<const uint8_t*>(identidade);
+    const auto* senhaEap = reinterpret_cast<const uint8_t*>(senha);
+    wifi_config_t config{};
+    memcpy(config.sta.ssid, SSID_EDUROAM, sizeof(SSID_EDUROAM));
+    config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    config.sta.threshold.rssi = -127;
+    config.sta.threshold.authmode = WIFI_AUTH_WPA2_ENTERPRISE;
+    config.sta.pmf_cfg.capable = true;
+
+    const auto verificar = [](const char* etapa, esp_err_t erro) {
+      if (erro != ESP_OK) {
+        Serial.printf("Eduroam: falha em %s (%s)\n", etapa, esp_err_to_name(erro));
+      }
+      return erro == ESP_OK;
+    };
+
+    // O SDK do Arduino-ESP32 4.0.0 negocia a fase 2 do PEAP com o servidor.
+    if (!verificar("configurar a rede", esp_wifi_set_config(WIFI_IF_STA, &config)) ||
+        !verificar("selecionar PEAP", esp_eap_client_set_eap_methods(ESP_EAP_TYPE_PEAP)) ||
+        !verificar("carregar o certificado CA", esp_eap_client_set_ca_cert(
+          reinterpret_cast<const uint8_t*>(CA_EDUROAM_PEM), sizeof(CA_EDUROAM_PEM))) ||
+        !verificar("configurar o dominio", esp_eap_client_set_domain_name(DOMINIO_EDUROAM)) ||
+        !verificar("configurar a identidade EAP", esp_eap_client_set_identity(identidadeEap, sizeof(identidade) - 1)) ||
+        !verificar("configurar o usuario", esp_eap_client_set_username(identidadeEap, sizeof(identidade) - 1)) ||
+        !verificar("configurar a senha", esp_eap_client_set_password(senhaEap, sizeof(senha) - 1)) ||
+        !verificar("ativar WPA2-Enterprise", esp_wifi_sta_enterprise_enable())) {
+      return false;
+    }
+
+    WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
+      const auto motivo = static_cast<wifi_err_reason_t>(info.wifi_sta_disconnected.reason);
+      Serial.printf("\nEduroam: Wi-Fi desconectado (%u, %s)\n",
+                    static_cast<unsigned>(motivo), WiFi.disconnectReasonName(motivo));
+    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+
+    return verificar("iniciar a conexao", esp_wifi_connect());
+  }
+#endif
+
+  Serial.println("Preencha EDUROAM_IDENTITY e EDUROAM_PASSWORD em secrets.h");
+  return false;
+}
 
 void verificarMQTT() {
   if (WiFi.status() != WL_CONNECTED) {
@@ -255,8 +307,24 @@ void iniciarServidor() {
   mqtt.setSocketTimeout(10);       // TLS precisa de mais tempo
 
   // Wi-Fi
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(ssid, password);
+  if (!WiFi.STA.begin()) {
+    Serial.println("Falha ao iniciar Wi-Fi");
+    return;
+  }
+#if SOC_WIFI_SUPPORT_5G
+  if (!WiFi.setBandMode(WIFI_BAND_MODE_2G_ONLY)) {
+    Serial.println("Falha ao selecionar Wi-Fi de 2,4 GHz");
+    return;
+  }
+#endif
+
+  if (strcmp(WIFI_SSID, SSID_EDUROAM) == 0) {
+    if (!iniciarEduroam()) {
+      return;
+    }
+  } else {
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+  }
 
   Serial.print("Conectando Wi-Fi");
 

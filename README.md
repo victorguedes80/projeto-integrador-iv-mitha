@@ -358,15 +358,18 @@ Usuários e permissões:
 ### Configurar e gravar o ESP32
 
 1. Instale na IDE do Arduino:
-   - o pacote de placas **esp32 by Espressif**;
+   - o pacote de placas **esp32 by Espressif** (validado com a versão 4.0.0);
    - as bibliotecas **PubSubClient** e **ArduinoJson** (v7).
 2. Em `firmware/`, copie `secrets.example.h` para `secrets.h` e preencha os valores:
 
    | Constante | Conteúdo |
    |---|---|
    | `WIFI_SSID` / `WIFI_PASS` | Nome e senha da rede Wi-Fi (2,4 GHz) |
+   | `EDUROAM_IDENTITY` / `EDUROAM_PASSWORD` | Identidade no formato `CPF@ufc.br` e senha institucional |
    | `MQTT_HOST_S` | Endereço do broker |
    | `MQTT_USER_S` / `MQTT_PASS_S` | Usuário `mitha-esp32` e a senha dele |
+
+   Para usar o eduroam da UFC, defina `WIFI_SSID` como `"eduroam"` e preencha as credenciais do eduroam. O ESP32 usa o certificado CA incorporado e se conecta em 2,4 GHz, mesmo se o SSID também estiver disponível em 5 GHz.
 
 3. Grave o firmware e abra o Monitor Serial em **115200**. O esperado é ver `MQTT conectado` e, a cada minuto, `--- MQTT publicado ---`.
 

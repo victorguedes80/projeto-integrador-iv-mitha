@@ -21,6 +21,8 @@ env/
 /data/processed/soil2024_com_data_horario.csv
 /src/time_serial/
 /src/tmp/
+outputs/
+
 # =========================
 # Dataset
 # =========================

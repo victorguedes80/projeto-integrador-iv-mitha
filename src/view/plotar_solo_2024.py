@@ -63,8 +63,8 @@ CORES = {
     "fundo": "white",
     "sem_borda": "none",
     "dispositivo_fallback": "#0D0D0D",
-    "dispositivo_evento_1": "#434242",
-    "dispositivo_evento_2": "#c72396",
+    "dispositivo_evento_1": "#c72396",
+    "dispositivo_evento_2": "#434242",
     "referencia_umidade": "black",
     "valvula": "#355140",
     "hotbar_temperatura": [
