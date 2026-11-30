@@ -1,4 +1,4 @@
-"""Baseline e fuzzy de analispi4.ipynb; saída em minutos: 0, 10 ou 30."""
+"""Baseline e os dois controladores fuzzy de analispi4.ipynb."""
 import numpy as np
 import skfuzzy as fuzz
 from skfuzzy import control as ctrl
@@ -49,3 +49,50 @@ def fuzzy(umidade, dh_20min, continuo=False):
     minutos = float(inferencia.output["tempo_irrigacao"])
     tempos = np.array([0, 10, 30])
     return minutos if continuo else int(tempos[np.argmin(abs(tempos - minutos))])
+
+
+def calcular_dpv(temperatura, umidade_ar):
+    # FAO-56, cap. 3, equação 11 e definição de umidade relativa.
+    # https://www.fao.org/4/x0490e/x0490e07.htm
+    pressao_saturacao = 0.6108 * np.exp(17.27 * temperatura / (temperatura + 237.3))
+    return pressao_saturacao * (1 - umidade_ar / 100)
+
+
+# DPV (kPa): P25, P50 e P75 de df_aut, com universo de 0 a 5,35 kPa.
+dpv = ctrl.Antecedent(np.linspace(0, 5.35, 536), "dpv")
+dpv["bai"] = fuzz.trapmf(dpv.universe, [0, 0, 0.45, 1.07])
+dpv["med"] = fuzz.trimf(dpv.universe, [0.45, 1.07, 2.24])
+dpv["alt"] = fuzz.trapmf(dpv.universe, [1.07, 2.24, 5.35, 5.35])
+
+# Projeção (%): P10, P30 e P50 de df_aut, com universo físico a partir de 0%.
+proxima_umi = ctrl.Antecedent(np.linspace(0, 41, 4101), "proxima_umi")
+proxima_umi["seco"] = fuzz.trapmf(proxima_umi.universe, [0, 0, 20.17, 22.79])
+proxima_umi["moderado"] = fuzz.trimf(proxima_umi.universe, [20.17, 22.79, 25.44])
+proxima_umi["umido"] = fuzz.trapmf(proxima_umi.universe, [22.79, 25.44, 41, 41])
+
+ti_normalizado = ctrl.Consequent(np.linspace(0, 1, 101), "ti")
+ti_normalizado["N"] = fuzz.trimf(ti_normalizado.universe, [0, 0, 0.25])
+ti_normalizado["B"] = fuzz.trimf(ti_normalizado.universe, [0, 0.25, 0.5])
+ti_normalizado["M"] = fuzz.trimf(ti_normalizado.universe, [0.25, 0.5, 0.75])
+ti_normalizado["A"] = fuzz.trimf(ti_normalizado.universe, [0.5, 0.75, 1])
+ti_normalizado["MA"] = fuzz.trimf(ti_normalizado.universe, [0.75, 1, 1])
+ti_normalizado.defuzzify_method = "centroid"
+
+regras_dpv = [
+    ctrl.Rule(proxima_umi[u] & dpv[d], ti_normalizado[t])
+    for u, saidas in [
+        ("seco", ["M", "A", "MA"]),
+        ("moderado", ["N", "B", "M"]),
+        ("umido", ["N", "N", "N"]),
+    ]
+    for d, t in zip(["bai", "med", "alt"], saidas)
+]
+inferencia_dpv = ctrl.ControlSystemSimulation(ctrl.ControlSystem(regras_dpv))
+
+
+def fuzzy_dpv(umidade_projetada, dpv_kpa):
+    """Retorna a intensidade pelo centroide, entre 0 e 1."""
+    inferencia_dpv.input["proxima_umi"] = umidade_projetada
+    inferencia_dpv.input["dpv"] = dpv_kpa
+    inferencia_dpv.compute()
+    return float(inferencia_dpv.output["ti"])

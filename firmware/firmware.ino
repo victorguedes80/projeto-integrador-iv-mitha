@@ -25,40 +25,60 @@ bool inicializado = false;
 
 char bufferSerial[24];
 int tamanhoBufferSerial = 0;
+bool linhaSerialLonga = false;
+QueueHandle_t filaHoraSerial = nullptr;
 
-// Le o ajuste de hora sem bloquear o loop.
-void lerHoraSerial() {
+void lerComandosSerial() {
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
 
-    if (c == '\r') {
-      continue;
-    }
-
-    if (c == '\n') {
-      bufferSerial[tamanhoBufferSerial] = '\0';
-
-      /* Teste manual da bomba (desativado)
-      // B5 liga por 5 segundos. B0 desliga.
-      if (bufferSerial[0] == 'B' || bufferSerial[0] == 'b') {
-        unsigned long seg = strtoul(bufferSerial + 1, nullptr, 10);
-        ligarBomba(seg * 1000UL);
-        tamanhoBufferSerial = 0;
+    if (c == '\n' || c == '\r') {
+      if (linhaSerialLonga) {
+        linhaSerialLonga = false;
+        Serial.println("Comando serial muito longo");
+      }
+      if (tamanhoBufferSerial == 0) {
         continue;
       }
-      */
-      aplicarHoraSerial(bufferSerial);
+      bufferSerial[tamanhoBufferSerial] = '\0';
       tamanhoBufferSerial = 0;
+
+      if (bufferSerial[0] == 'B' || bufferSerial[0] == 'b') {
+        const char* duracao = bufferSerial + 1;
+        char* fim;
+        const unsigned long seg = strtoul(duracao, &fim, 10);
+        if (*duracao < '0' || *duracao > '9' || *fim != '\0') {
+          Serial.println("Comando invalido. Use B5, B3 ou B0.");
+        } else {
+          ligarBomba(min(seg, ULONG_MAX / 1000UL) * 1000UL);
+        }
+      } else if (filaHoraSerial == nullptr) {
+        aplicarHoraSerial(bufferSerial);
+      } else if (xQueueSend(filaHoraSerial, bufferSerial, 0) != pdPASS) {
+        Serial.println("Fila de ajuste de hora cheia. Tente novamente.");
+      }
       continue;
     }
 
-    // Linha longa demais: descarta
+    if (linhaSerialLonga) {
+      continue;
+    }
     if (tamanhoBufferSerial >= (int)sizeof(bufferSerial) - 1) {
       tamanhoBufferSerial = 0;
+      linhaSerialLonga = true;
       continue;
     }
 
     bufferSerial[tamanhoBufferSerial++] = c;
+  }
+}
+
+// Mantem o teste manual responsivo durante conexoes MQTT e consultas HTTP.
+void atenderSerial(void*) {
+  for (;;) {
+    lerComandosSerial();
+    verificarBomba();
+    vTaskDelay(1);
   }
 }
 
@@ -73,14 +93,24 @@ void coletarLeituras() {
 }  // namespace
 
 void setup() {
-  // iniciarControle();  // Teste manual da bomba
+  iniciarControle();
   Serial.begin(115200);
 
   iniciarSensores();
   iniciarServidor();
   iniciarRelogioLocal(__DATE__, __TIME__);
 
-  // Serial.println("Teste da bomba: B3 liga por 3 s, B0 desliga");
+  filaHoraSerial = xQueueCreate(4, sizeof(bufferSerial));
+  if (filaHoraSerial != nullptr &&
+      xTaskCreate(atenderSerial, "serial", 4096, nullptr, 1, nullptr) != pdPASS) {
+    vQueueDelete(filaHoraSerial);
+    filaHoraSerial = nullptr;
+  }
+  if (filaHoraSerial == nullptr) {
+    Serial.println("Serial no loop: comandos podem esperar pela rede.");
+  }
+
+  Serial.println("Teste da bomba: B5 liga por 5 s, B3 liga por 3 s, B0 desliga");
   Serial.println("Fuzzy em observacao: resultado apos 20 min de historico.");
 
   // Inicia a consulta meteorologica
@@ -92,8 +122,15 @@ void setup() {
 }
 
 void loop() {
-  lerHoraSerial();
-  // verificarBomba();  // Teste manual da bomba
+  if (filaHoraSerial == nullptr) {
+    lerComandosSerial();
+    verificarBomba();
+  } else {
+    char linhaHora[sizeof(bufferSerial)];
+    while (xQueueReceive(filaHoraSerial, linhaHora, 0) == pdPASS) {
+      aplicarHoraSerial(linhaHora);
+    }
+  }
   atualizarServidor();
 
   unsigned long agora = millis();

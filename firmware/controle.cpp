@@ -1,11 +1,11 @@
 #include "controle.h"
 
 #include <Arduino.h>
-// #include <Ticker.h>  // Teste manual da bomba
+#include <Ticker.h>
+#include <driver/gpio.h>
 #include "controlador_fuzzy.h"
 
 namespace {
-/* Teste manual da bomba (desativado)
 // Bomba: GPIO 23 -> IN do modulo rele
 #define BOMBA_PIN 23
 
@@ -42,7 +42,6 @@ void desligarBomba() {
 
   bombaLigada = false;
 }
-*/
 
 constexpr uint32_t JANELA_MINUTOS = 20;
 constexpr uint32_t JANELA_MS = JANELA_MINUTOS * 60UL * 1000;
@@ -80,10 +79,12 @@ bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
 
 }  // namespace
 
-/* Teste manual da bomba (desativado)
 // Liga a bomba por um tempo limitado a BOMBA_MAX_MS
 void ligarBomba(unsigned long duracaoMs) {
   if (duracaoMs == 0) {
+    if (!bombaLigada) {
+      Serial.println("Bomba DESLIGADA");
+    }
     desligarBomba();
     return;
   }
@@ -115,11 +116,10 @@ void verificarBomba() {
 }
 
 void iniciarControle() {
-  // Define o nivel desligado antes de configurar o pino como saida.
-  escreverBomba(false);
+  // Carrega o nivel desligado antes de habilitar a saida.
+  gpio_set_level(static_cast<gpio_num_t>(BOMBA_PIN), BOMBA_ATIVA_EM_HIGH ? 0 : 1);
   pinMode(BOMBA_PIN, OUTPUT);
 }
-*/
 
 void avaliarIrrigacao(uint32_t ms, float umidade) {
   const AmostraSolo atual{ms, umidade};

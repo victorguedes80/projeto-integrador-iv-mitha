@@ -86,9 +86,33 @@
     1725326701602,
     1725348305627
   ],
-  "fonte_mediana": "resultados_simulador/arx_inicial/medianas_janelas_abertas.csv",
+  "episodios_irrigacao": "Sequências de passos com volume positivo, incluindo as que já começam irrigando",
+  "fonte_mediana": "Medianas congeladas da comparação original (86 L e 268 L)",
+  "fonte_dados": "data/m3/dataset_enriquecido_2024_linha_3_chuva.csv",
+  "unidade_volume": "L",
+  "convergencia_pos_irrigacao": {
+    "tolerancia_pp": 0.5,
+    "leituras_consecutivas": 4,
+    "episodios": 22,
+    "episodios_com_separacao": 22,
+    "tempos_desde_abertura_min": [],
+    "melhor_aproximacao": {
+      "inicio_ts": 1725360308217,
+      "separados": true,
+      "convergencia_min": null,
+      "menor_amplitude_pp": 0.676248946560996,
+      "min_ate_melhor": 20.008016666666666
+    }
+  },
   "regra_excesso_queda": "desligado",
   "regra_transicao_estavel": "desligado",
   "regra_transicao_queda": "desligado",
-  "acionamento": "Pulsos completos; centroide fuzzy arredondado para 0/10/30 min"
+  "acionamento": "Baseline e fuzzy original: pulsos completos de 0/10/30 min",
+  "fuzzy_dpv": {
+    "projecao_min": 10,
+    "historico_tendencia_min": 20,
+    "escala_maxima_l_por_passo": 86.0,
+    "limiar_nulo": 0.125,
+    "acionamento": "A cada passo: escala máxima × clip((centroide - limiar) / (1 - limiar), 0, 1)"
+  }
 }

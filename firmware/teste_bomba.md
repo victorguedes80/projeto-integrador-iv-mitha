@@ -1,12 +1,12 @@
 # Teste manual da bomba
 
-O teste completo está no [sketch original](../src/data/geralbroker/geralbroker.ino). Os trechos do teste estão comentados em `firmware/`. O diff abaixo registra a remoção original.
+O teste manual está ativo em `firmware/` e também está disponível no [sketch original](../src/data/geralbroker/geralbroker.ino). O diff abaixo registra a remoção anterior.
 
 ## Comandos do Monitor Serial
 
-- `B<n>` ligava a bomba por `n` segundos, com limite de 10 segundos. `B3` e `B5` pediam 3 e 5 segundos, respectivamente.
-- `B0` desligava a bomba imediatamente. O prefixo `b` minúsculo também era aceito.
-- Saiu também a mensagem de inicialização que anunciava os comandos. O ajuste de hora pelo Serial permanece disponível.
+- `B<n>` liga a bomba por `n` segundos, com limite de 10 segundos. `B3` e `B5` pedem 3 e 5 segundos, respectivamente.
+- `B0` desliga a bomba imediatamente. O prefixo `b` minúsculo também é aceito.
+- Use o Monitor Serial a 115200 baud com final de linha configurado para nova linha. O ajuste de hora pelo Serial permanece disponível.
 
 ## Timer de desligamento
 
