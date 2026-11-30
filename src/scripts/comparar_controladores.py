@@ -8,6 +8,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as md
+from matplotlib.transforms import Bbox
 from arx import ARX, CORE, janelas
 from controladores import baseline, calcular_dpv, fuzzy, fuzzy_dpv
 from preparar_dinamica import preparar
@@ -128,13 +129,15 @@ def salvar(fig, nome):
 
 def grafico(d, exemplos, horizonte):
     fig, axs = plt.subplots(1, 2, figsize=(15, 5), sharey=True, layout="constrained")
+    cores = {**CORES, "Baseline": "#b45309"} if horizonte == 6 else CORES
     estendido = False
     for ax, (inicio, curvas) in zip(axs, exemplos.items()):
         n = 12 if horizonte == 2 else len(curvas["Baseline"]) - 1
         datas = pd.to_datetime(d.ts_generation.iloc[inicio:inicio + n + 1], unit="ms", utc=True)
         for nome, curva in curvas.items():
-            ax.plot(datas, curva.umidade.iloc[:n + 1], color=CORES[nome], lw=2.6,
-                    ls="--" if nome == "Baseline" else "-", label=nome)
+            ax.plot(datas, curva.umidade.iloc[:n + 1], color=cores[nome], lw=2.6,
+                    ls="--" if nome == "Baseline" else "-", label=nome,
+                    zorder=4 if horizonte == 6 and nome == "Baseline" else 2)
         for limite in [24, 27]:
             ax.axhline(limite, color="#89969c", ls=":", lw=1.3,
                        label=f"Limiar de {limite}%RH")
@@ -146,26 +149,30 @@ def grafico(d, exemplos, horizonte):
                 abertura = aberturas[0]
                 hora_abertura = datas.iloc[abertura]
                 umidade_abertura = baseline_curva.umidade.iloc[abertura]
-                ax.scatter(hora_abertura, umidade_abertura, color=CORES["Baseline"], zorder=5)
+                ax.scatter(hora_abertura, umidade_abertura, color=cores["Baseline"], zorder=5)
                 ax.annotate(hora_abertura.strftime("Baseline abre às %H:%M"),
                             (hora_abertura, umidade_abertura), xytext=(0, -24),
-                            textcoords="offset points", ha="right", color=CORES["Baseline"])
+                            textcoords="offset points", ha="right", color=cores["Baseline"])
         titulo_painel = datas.iloc[0].strftime("%d/%m/%Y · início %H:%M UTC")
         if horizonte == 6:
-            titulo_painel += f" · {n // 6} h"
+            titulo_painel = datas.iloc[0].strftime("%d/%m/%Y · início %H:%M")
         ax.set(title=titulo_painel,
-               xlabel="Horário UTC", ylabel="Umidade do solo (%RH)")
+               xlabel="Horário UTC" if horizonte == 2 else "", ylabel="Umidade do solo (%RH)")
+        if horizonte == 6:
+            ax.yaxis.label.set_fontsize(17)
+            ax.tick_params(axis="both", labelsize=15)
         ax.xaxis.set_major_locator(md.HourLocator(interval=1 if horizonte == 2 else 2))
         ax.xaxis.set_major_formatter(md.DateFormatter("%H:%M"))
         ax.grid(alpha=.18)
     titulo = "Comparação dos controladores · umidade simulada"
     if not estendido:
         titulo += f" por {horizonte} h"
-    fig.suptitle(titulo,
-                 fontsize=20,x=.055,y=1.14,ha="left")
+    if horizonte == 2:
+        fig.suptitle(titulo, fontsize=20, x=.055, y=1.14, ha="left")
     handles,labels=axs[0].get_legend_handles_labels()
     fig.legend(handles,labels,ncol=len(handles),loc="upper left",bbox_to_anchor=(.055,1.065),
-               frameon=False,borderaxespad=0,columnspacing=1.2)
+               frameon=False,borderaxespad=0,columnspacing=1.2,
+               fontsize=16 if horizonte == 6 else None)
     salvar(fig, f"umidade_{horizonte}h.png")
 
 
@@ -179,33 +186,43 @@ def exemplos_irrigacao(d, elegiveis, modelo, doses):
 
 
 def tabela(resumo):
-    fig, ax = plt.subplots(figsize=(18, 4.8))
+    fig, ax = plt.subplots(figsize=(20, 4.8))
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
     ax.axis("off")
+    periodos = {2: "Primeiras 2 h", 6: "Todas as 6 h"}
     linhas = []
-    cores_variacao = {}
+    cores_economia = {}
     for r in resumo.itertuples():
-        variacao = "-"
+        economia = "-"
         if r.controlador != "Baseline" and pd.notna(r.economia_pct):
-            variacao = f"{-r.economia_pct:+,.1f}%".translate(str.maketrans(",.", ".,"))
-            if r.economia_pct != 0:
-                cores_variacao[len(linhas) + 1] = "#167044" if r.economia_pct > 0 else "#b42318"
+            percentual = round(r.economia_pct, 1)
+            if percentual != 0:
+                economia = f"{percentual:+,.1f}%".translate(str.maketrans(",.", ".,"))
+                cores_economia[len(linhas) + 1] = "#167044" if percentual > 0 else "#8d472c"
             else:
-                variacao = "0,0%"
-        linhas.append([f"{r.horizonte_h} h", r.controlador, f"{r.volume:.1f}".replace(".",","),
-                       variacao, r.quedas_abaixo_24, r.episodios_irrigacao])
-    tab = ax.table(cellText=linhas, colLabels=["Janela", "Controlador", "Irrigação (L)",
-                   "Variação vs. baseline", "Quedas abaixo de 24%", "Episódios de irrigação"],
-                   colWidths=[.09, .17, .14, .18, .21, .21], bbox=[0, .02, 1, .93], cellLoc="center")
+                economia = "0,0%"
+        linhas.append([periodos[r.horizonte_h], r.controlador, f"{r.volume:.1f}".replace(".",","),
+                       economia, r.quedas_abaixo_24, r.episodios_irrigacao])
+    tab = ax.table(cellText=linhas, colLabels=["Período avaliado por janela", "Controlador", "Irrigação (L)",
+                   "Economia de água (%)", "Quedas abaixo de 24%", "Episódios de irrigação"],
+                   colWidths=[.22, .14, .12, .16, .18, .18], bbox=[0, 0, 1, 1], cellLoc="center")
     tab.auto_set_font_size(False)
-    tab.set_fontsize(14)
+    tab.set_fontsize(19)
     for (i, j), c in tab.get_celld().items():
         c.set_edgecolor("white")
-        c.set_facecolor("#193b4d" if i == 0 else "#e8eff2" if i % 2 else "#f5f7f8")
+        c.set_facecolor("#554a43" if i == 0 else "#f0e2d6" if i % 2 else "#f8f3ed")
         if i == 0:
-            c.set_text_props(color="white", weight="bold")
-        elif j == 3 and i in cores_variacao:
-            c.set_text_props(color=cores_variacao[i], weight="bold")
-    salvar(fig, "tabela_comparacao.png")
+            c.set_text_props(color="#fff9f3", weight="bold", fontsize=17)
+        elif j == 3 and i in cores_economia:
+            c.set_text_props(color=cores_economia[i], weight="bold")
+        else:
+            c.set_text_props(color="#342923")
+    # Recorta o traço branco externo das células, preservando as divisórias.
+    largura, altura = fig.get_size_inches()
+    borda = 0.02
+    recorte = Bbox.from_extents(borda, borda, largura - borda, altura - borda)
+    fig.savefig(SAIDA / "tabela_comparacao.png", dpi=180, bbox_inches=recorte)
+    plt.close(fig)
 
 
 def main():
@@ -253,7 +270,7 @@ def main():
          "leituras_abaixo_24", "inicio_abaixo_24"]].sum()
     agua_base = resumo[resumo.controlador.eq("Baseline")].set_index("horizonte_h").volume
     referencia = resumo.horizonte_h.map(agua_base).replace(0, np.nan)
-    resumo["economia_pct"] = 100 * (referencia - resumo.volume) / referencia
+    resumo["economia_pct"] = (1 - resumo.volume / referencia) * 100
     # metricas.to_csv(SAIDA / "metricas_por_janela.csv", index=False)
     # resumo.to_csv(SAIDA / "resumo.csv", index=False)
     # pd.concat(trajetorias, ignore_index=True).to_csv(SAIDA / "trajetorias.csv", index=False)
