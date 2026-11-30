@@ -9,7 +9,7 @@ def _env(nome: str, padrao: str | None = None, obrigatorio: bool = False) -> str
     return valor or ""
 
 
-# Banco (Azure Database for PostgreSQL exige SSL)
+# Banco (sslmode=require se o banco for externo)
 DATABASE_URL = _env("DATABASE_URL", obrigatorio=True)
 
 # Broker MQTT (HiveMQ na mesma VM ou pelo domínio público)

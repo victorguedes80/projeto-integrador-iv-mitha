@@ -1,12 +1,44 @@
 # Backend do MITHA na VM da Azure (ao lado do HiveMQ, que já roda em outro container).
 # Subir:     docker compose up -d --build
 # Logs:      docker compose logs -f backend
+#
+# Memória pensada para a VM de 1 GB (com 1 GB de swap):
+#   db ~60–100 MB · backend ~80 MB · caddy ~20 MB
 services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 160m
+    environment:
+      POSTGRES_DB: mitha
+      POSTGRES_USER: mitha
+      POSTGRES_PASSWORD: ${DB_SENHA}
+    # Configuração enxuta: pouca memória, poucas conexões (o backend usa no máximo 4)
+    command: >
+      postgres
+      -c shared_buffers=32MB
+      -c work_mem=2MB
+      -c maintenance_work_mem=16MB
+      -c effective_cache_size=128MB
+      -c max_connections=10
+      -c wal_buffers=1MB
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # dados no disco da VM
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mitha -d mitha"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Sem "ports": o banco NÃO fica exposto na internet, só o backend o acessa.
+
   backend:
     build: .
     env_file: .env
     restart: unless-stopped
     mem_limit: 256m
+    depends_on:
+      db:
+        condition: service_healthy
     volumes:
       - ./segredos:/segredos:ro          # firebase.json (opcional, para push)
     expose:
@@ -29,5 +61,6 @@ services:
       - backend
 
 volumes:
+  pgdata:
   caddy_data:
   caddy_config:

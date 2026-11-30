@@ -13,13 +13,13 @@ O app continua recebendo as leituras **ao vivo direto do MQTT**; a API serve o q
 ESP32 ──MQTT/TLS──► HiveMQ (VM) ──► app (ao vivo)
                         │
                         ▼
-              backend (este serviço, VM) ──► Azure Database for PostgreSQL
+              backend (este serviço, VM) ──► PostgreSQL (container na mesma VM)
                         │
                         ▼
               Caddy (HTTPS) ──► app: https://<domínio>/api
 ```
 
-Como implantar na Azure: **[IMPLANTACAO.md](IMPLANTACAO.md)**.
+Como implantar na VM da Azure (banco, HTTPS e backup): **[IMPLANTACAO.md](IMPLANTACAO.md)**.
 
 ## Mensagens esperadas do ESP32
 
@@ -84,6 +84,8 @@ app/
   schema.sql       tabelas (aplicado automaticamente ao iniciar)
   criar_usuario.py cria usuário do app
 tests/             pytest (regras + SQL real contra PostgreSQL)
+backup.sh          backup diário do banco (cron)
+docker-compose.yml db (PostgreSQL) + backend + caddy (HTTPS)
 ```
 
 ## Testes

@@ -1,11 +1,14 @@
-# Implantação do backend do MITHA na Azure
+# Implantação do backend do MITHA na VM da Azure
 
-Arquitetura escolhida para a VM de **1 GB de RAM**:
+Tudo roda na **mesma VM do HiveMQ** (Ubuntu, 1 GB de RAM), em containers Docker:
 
-- **Banco:** Azure Database for PostgreSQL (servidor flexível, gerenciado). Fica fora da VM, então não disputa memória com o HiveMQ, e tem backup automático. É gratuito nos 12 primeiros meses da conta (750 h/mês da instância B1ms + 32 GB).
-- **Backend + Caddy (HTTPS):** containers Docker na mesma VM do HiveMQ (cerca de 120 MB de RAM no total).
+| Container | Função | Memória |
+|---|---|---|
+| `db` | PostgreSQL 16 (configuração enxuta), sem porta aberta para a internet | ~60–100 MB |
+| `backend` | API + coletor MQTT + alertas (um processo Python) | ~80 MB |
+| `caddy` | HTTPS automático (Let's Encrypt) para `https://<domínio>/api` | ~20 MB |
 
-Tempo estimado: 40 a 60 minutos.
+Tempo estimado: 30 a 45 minutos.
 
 ---
 
@@ -19,60 +22,28 @@ O arquivo `src/data/geralbroker/secrets.h` foi enviado ao repositório público 
 
 ---
 
-## Parte 1 — Criar o banco (portal da Azure)
+## Parte 1 — Preparar a VM
 
-1. Entre em **portal.azure.com** com a conta do **Azure for Students**.
-2. Na busca do topo, digite **Azure Database for PostgreSQL flexible servers** e clique em **+ Criar** (se aparecer, escolha **Servidor flexível**).
-3. Aba **Básico**:
-   - **Assinatura:** Azure for Students.
-   - **Grupo de recursos:** o mesmo da VM do HiveMQ.
-   - **Nome do servidor:** `mitha-db` (ou outro livre; vira `mitha-db.postgres.database.azure.com`).
-   - **Região:** a mesma da VM (Chile Central). Se a opção gratuita não estiver disponível nela, use **Brazil South**.
-   - **Versão do PostgreSQL:** 16.
-   - **Tipo de carga de trabalho:** Desenvolvimento.
-   - **Computação + armazenamento → Configurar servidor:**
-     - Camada: **Com intermitência (Burstable)**;
-     - Tamanho: **Standard_B1ms**;
-     - Armazenamento: **32 GiB**;
-     - **Desmarque** "Crescimento automático do armazenamento" (passar de 32 GB sai da faixa gratuita);
-     - Alta disponibilidade: **desativada**.
+### 1.1 Abrir as portas 80 e 443 (portal da Azure)
 
-     Clique em **Salvar**.
-   - **Autenticação:** somente PostgreSQL. Usuário administrador `mithaadmin` e uma senha forte. **Anote os dois.**
-4. Aba **Rede**:
-   - Método de conectividade: **Acesso público (endereços IP permitidos)**.
-   - Em **Regras de firewall**, clique em **+ Adicionar regra de firewall**: nome `vm-hivemq`, IP inicial e final = **IP público da VM** (está na página *Visão geral* da VM).
-   - Opcional: **+ Adicionar endereço IP do cliente atual**, para testar do seu computador.
-5. **Revisar + criar**. Confira se a estimativa de custo indica a oferta gratuita e clique em **Criar**. Leva de 5 a 10 minutos.
-6. Com o servidor pronto, abra-o e vá em **Bancos de dados → + Adicionar**. Nome: `mitha`. **Salvar**.
-7. Em **Visão geral**, copie o **Nome do servidor** (ex.: `mitha-db.postgres.database.azure.com`).
-
-Recomendado: em **Gerenciamento de custos → Orçamentos**, crie um orçamento de US$ 5 com alerta por e-mail, para ser avisado se algo sair da faixa gratuita.
-
----
-
-## Parte 2 — Preparar a VM
-
-### 2.1 Abrir as portas 80 e 443
-
-Portal → sua VM → **Rede** (ou *Configurações de rede*) → **+ Criar regra de porta → Regra de porta de entrada**:
+Portal → **Máquinas virtuais** → sua VM → **Rede** (ou *Configurações de rede*) → **+ Criar regra de porta → Regra de porta de entrada**:
 
 | Nome | Porta | Protocolo | Ação |
 |---|---|---|---|
 | `http` | 80 | TCP | Permitir |
 | `https` | 443 | TCP | Permitir |
 
-A porta 80 é usada só para o Let's Encrypt emitir o certificado HTTPS.
+A porta 80 é usada só para o Let's Encrypt emitir o certificado HTTPS. A porta do PostgreSQL (5432) **não** deve ser aberta.
 
-### 2.2 Entrar na VM
+### 1.2 Entrar na VM
 
 ```bash
 ssh azureuser@mitha-broker.chilecentral.cloudapp.azure.com
 ```
 
-### 2.3 Criar 1 GB de swap (memória de reserva)
+### 1.3 Criar 1 GB de swap (obrigatório)
 
-Com 1 GB de RAM, o swap evita que o sistema mate um container durante o build.
+Com 1 GB de RAM, o swap evita que o sistema mate o HiveMQ ou o Postgres num pico de memória.
 
 ```bash
 sudo fallocate -l 1G /swapfile
@@ -83,7 +54,19 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 free -h        # deve mostrar "Swap: 1.0Gi"
 ```
 
-### 2.4 Conferir o Docker Compose
+Se `free -h` já mostrava swap antes, pule este passo.
+
+### 1.4 Conferir a memória que o HiveMQ já usa
+
+```bash
+free -h
+docker stats --no-stream
+```
+
+- Na linha `Mem:`, a coluna **available** deve ter pelo menos uns **350 MB** livres.
+- Se o container do HiveMQ estiver usando mais de **500 MB**, me avise antes de seguir. Dá para limitar a memória da JVM dele.
+
+### 1.5 Conferir o Docker Compose
 
 ```bash
 docker compose version
@@ -91,7 +74,7 @@ docker compose version
 
 Se der erro, instale o plugin: `sudo apt update && sudo apt install -y docker-compose-plugin`.
 
-### 2.5 Ver se a porta 80 está livre
+### 1.6 Ver se a porta 80 está livre
 
 ```bash
 sudo ss -ltnp | grep -E ':80 |:443 '
@@ -113,18 +96,18 @@ pre_hook = docker stop backend-caddy-1
 post_hook = docker start backend-caddy-1
 ```
 
-Depois de subir o backend (Parte 3), teste com `sudo certbot renew --dry-run`.
+Depois de subir o backend (Parte 2), teste com `sudo certbot renew --dry-run`.
 
 ---
 
-## Parte 3 — Subir o backend
+## Parte 2 — Subir o backend
 
-### 3.1 Levar o código para o GitHub (no seu computador, com o GitHub Desktop)
+### 2.1 Levar o código para o GitHub (no seu computador, com o GitHub Desktop)
 
-1. Copie a pasta `backend/` (deste pacote) para a **raiz** do repositório local `projeto-integrador-iv-mitha`.
-2. No GitHub Desktop, confira que **não aparece** nenhum arquivo `.env` na lista de mudanças. Faça o commit "Adiciona backend (coletor MQTT + API)" e clique em **Push origin**.
+1. Copie a pasta `backend/` para a **raiz** do repositório local `projeto-integrador-iv-mitha`, ao lado de `firmware/` e `src/`.
+2. No GitHub Desktop, confira que **não aparece** nenhum arquivo `.env` na lista de mudanças. Faça o commit "Adiciona backend (coletor MQTT + API + PostgreSQL)" e clique em **Push origin**.
 
-### 3.2 Baixar na VM
+### 2.2 Baixar na VM
 
 ```bash
 cd ~
@@ -133,7 +116,15 @@ git clone https://github.com/victorguedes80/projeto-integrador-iv-mitha.git   # 
 cd ~/projeto-integrador-iv-mitha/backend
 ```
 
-### 3.3 Configurar as variáveis
+### 2.3 Configurar as variáveis
+
+Gere uma senha para o banco:
+
+```bash
+openssl rand -hex 16
+```
+
+Copie o resultado e edite o `.env`:
 
 ```bash
 cp .env.example .env
@@ -143,20 +134,26 @@ chmod 600 .env
 
 Preencha:
 
-- `DATABASE_URL`: `postgresql://mithaadmin:SENHA@mitha-db.postgres.database.azure.com:5432/mitha?sslmode=require`
-  - Se a senha tiver `@`, `:`, `/`, `#` ou `?`, troque pelo código: `@` → `%40`, `:` → `%3A`, `/` → `%2F`, `#` → `%23`, `?` → `%3F`.
+- `DB_SENHA` com a senha gerada.
+- `DATABASE_URL`: troque `TROQUE-POR-UMA-SENHA-FORTE` pela **mesma** senha. O resto da linha fica igual (`@db:5432/mitha`).
 - `MQTT_USER` / `MQTT_PASS`: o usuário só de leitura (`mitha-registros`) e a senha dele.
 - `DOMINIO`: já vem preenchido com o domínio da VM.
 
 No `nano`, salve com **Ctrl+O, Enter** e saia com **Ctrl+X**.
 
-### 3.4 Subir
+### 2.4 Subir
 
 ```bash
 docker compose up -d --build
 ```
 
-O primeiro build leva alguns minutos. Depois acompanhe o log:
+O primeiro build leva alguns minutos. Confira se os três containers estão `running` (o `db` deve aparecer como `healthy`):
+
+```bash
+docker compose ps
+```
+
+Depois acompanhe o log:
 
 ```bash
 docker compose logs -f backend
@@ -172,7 +169,7 @@ Você deve ver:
 
 Saia do log com **Ctrl+C** (os containers continuam rodando).
 
-### 3.5 Criar o usuário do app
+### 2.5 Criar o usuário do app
 
 ```bash
 docker compose exec backend python -m app.criar_usuario seu.email@exemplo.com
@@ -180,24 +177,73 @@ docker compose exec backend python -m app.criar_usuario seu.email@exemplo.com
 
 O comando pede a senha duas vezes (mínimo 8 caracteres). Crie um usuário por integrante, se quiser.
 
-### 3.6 Testar
+### 2.6 Testar
 
 No navegador:
 
-- `https://mitha-broker.chilecentral.cloudapp.azure.com/api/saude` deve mostrar `{"ok":true,"ultima_leitura":"..."}`.
+- `https://mitha-broker.chilecentral.cloudapp.azure.com/api/saude` deve mostrar `{"ok":true,"ultima_leitura":"..."}`. Com o ESP32 ligado, `ultima_leitura` é preenchido em até 1 minuto.
 - `https://mitha-broker.chilecentral.cloudapp.azure.com/api/docs` abre a documentação interativa:
   1. Use **POST /auth/login** e copie o `token`.
   2. Clique em **Authorize** e cole o token.
   3. Teste **GET /status** e **GET /historico**.
 
-Pelo terminal:
+Para ver as leituras chegando no banco:
 
 ```bash
-curl -s -X POST https://mitha-broker.chilecentral.cloudapp.azure.com/api/auth/login \
-  -H 'Content-Type: application/json' -d '{"email":"seu.email@exemplo.com","senha":"SUA_SENHA"}'
+docker compose exec db psql -U mitha -d mitha -c "SELECT ts, solo_pct, temp, ur FROM leituras ORDER BY ts DESC LIMIT 5;"
 ```
 
-Para conferir a memória: `docker stats --no-stream` e `free -h`.
+Para conferir a memória depois de tudo no ar: `free -h` e `docker stats --no-stream`.
+
+---
+
+## Parte 3 — Backup automático
+
+Os dados ficam no disco da VM (volume `pgdata`). O script `backup.sh` gera um arquivo compactado e guarda os últimos 14.
+
+### 3.1 Testar o backup manualmente
+
+```bash
+cd ~/projeto-integrador-iv-mitha/backend
+./backup.sh
+ls -lh ~/backups
+```
+
+### 3.2 Agendar todo dia às 3h30 (horário da VM)
+
+```bash
+crontab -e
+```
+
+Se perguntar o editor, escolha `nano` (opção 1). Acrescente esta linha no fim do arquivo:
+
+```
+30 3 * * * /home/azureuser/projeto-integrador-iv-mitha/backend/backup.sh >> /home/azureuser/backups/backup.log 2>&1
+```
+
+Salve e saia. No dia seguinte, confira com `cat ~/backups/backup.log`.
+
+### 3.3 Guardar uma cópia fora da VM (recomendado, semanal)
+
+Do **seu computador**:
+
+```bash
+scp "azureuser@mitha-broker.chilecentral.cloudapp.azure.com:~/backups/*.sql.gz" ./backups-mitha/
+```
+
+Se a VM for apagada ou o disco falhar, essa cópia é o que sobra.
+
+### 3.4 Restaurar um backup
+
+```bash
+cd ~/projeto-integrador-iv-mitha/backend
+docker compose stop backend
+gunzip -c ~/backups/mitha-AAAA-MM-DD_HHMM.sql.gz | docker compose exec -T db psql -U mitha -d mitha
+docker compose start backend
+```
+
+Para restaurar sobre um banco que já tem dados, apague-os antes:
+`docker compose exec db psql -U mitha -d mitha -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"`
 
 ---
 
@@ -205,11 +251,10 @@ Para conferir a memória: `docker stats --no-stream` e `free -h`.
 
 1. Em **console.firebase.google.com**, crie um projeto `mitha` (plano gratuito Spark).
 2. **Configurações do projeto → Contas de serviço → Gerar nova chave privada**. Isso baixa um `.json`, que é **segredo**: não vai para o GitHub.
-3. Do seu computador, envie para a VM:
+3. Na VM, crie a pasta `mkdir -p ~/projeto-integrador-iv-mitha/backend/segredos`. Depois, do seu computador, envie o arquivo:
    ```bash
    scp chave.json azureuser@mitha-broker.chilecentral.cloudapp.azure.com:~/projeto-integrador-iv-mitha/backend/segredos/firebase.json
    ```
-   Se a pasta não existir, crie antes, na VM: `mkdir -p ~/projeto-integrador-iv-mitha/backend/segredos`.
 4. Na VM, ajuste as permissões e ative o push:
    ```bash
    chmod 644 segredos/firebase.json
@@ -231,21 +276,28 @@ O backend já grava as leituras de `irrigacao/esp32-01/dados`. Para o status, as
 
 ## Parte 6 — Operação do dia a dia
 
-| Tarefa | Comando (na pasta `backend/` da VM) |
+Todos os comandos rodam na pasta `~/projeto-integrador-iv-mitha/backend`.
+
+| Tarefa | Comando |
 |---|---|
 | Atualizar depois de um `git push` | `git pull && docker compose up -d --build` |
 | Ver logs | `docker compose logs -f backend` |
-| Reiniciar | `docker compose restart backend` |
-| Parar | `docker compose down` |
-| Consultar o banco | `docker run --rm -it postgres:16-alpine psql "$(grep ^DATABASE_URL .env \| cut -d= -f2-)"` |
+| Ver estado dos containers | `docker compose ps` |
+| Reiniciar o backend | `docker compose restart backend` |
+| Parar tudo (os dados são mantidos) | `docker compose down` |
+| Abrir o banco (SQL) | `docker compose exec db psql -U mitha -d mitha` |
+| Ver memória | `free -h` e `docker stats --no-stream` |
 
-**Backup:** o Azure faz backup automático diário do banco (7 dias de retenção por padrão). Para restaurar, use o servidor no portal → **Visão geral → Restaurar**.
+**Nunca use `docker compose down -v`:** o `-v` apaga o volume `pgdata`, ou seja, **todos os dados**.
 
 **Exportar os dados para os notebooks de IC:**
 
-```sql
-\copy (SELECT * FROM leituras ORDER BY ts) TO 'leituras.csv' CSV HEADER
+```bash
+docker compose exec -T db psql -U mitha -d mitha -c "\copy (SELECT * FROM leituras ORDER BY ts) TO STDOUT CSV HEADER" > leituras.csv
+docker compose exec -T db psql -U mitha -d mitha -c "\copy (SELECT * FROM decisoes ORDER BY ts) TO STDOUT CSV HEADER" > decisoes.csv
 ```
+
+Depois baixe no seu computador com `scp`.
 
 ---
 
@@ -253,9 +305,9 @@ O backend já grava as leituras de `irrigacao/esp32-01/dados`. Para o status, as
 
 | Sintoma | Causa provável | Solução |
 |---|---|---|
-| Caddy não obtém o certificado (log do caddy com `challenge failed`) | Portas 80/443 fechadas no NSG ou porta 80 ocupada | Parte 2.1 e 2.5 |
-| `connection timeout` ao conectar no banco | IP da VM fora do firewall do PostgreSQL | Parte 1, passo 4 |
-| `password authentication failed` | Usuário ou senha errados, ou caractere especial não codificado | Parte 3.3 |
+| Caddy não obtém o certificado (log do caddy com `challenge failed`) | Portas 80/443 fechadas no NSG ou porta 80 ocupada | Partes 1.1 e 1.6 |
+| `password authentication failed for user "mitha"` | Senha diferente em `DB_SENHA` e `DATABASE_URL` | Corrigir o `.env`. Se o banco já foi criado com a senha errada: `docker compose down`, `docker volume rm backend_pgdata` (apaga os dados) e subir de novo |
+| `db` não fica `healthy` | Pouca memória | Conferir o swap (Parte 1.3) e `docker compose logs db` |
 | `Falha ao conectar no broker: Not authorized` | `MQTT_USER`/`MQTT_PASS` errados | Conferir no RBAC do HiveMQ |
-| Container reinicia sozinho, ou `Killed` no build | Falta de memória | Conferir o swap (Parte 2.3) |
+| Container reinicia sozinho, ou `Killed` no build | Falta de memória | Conferir o swap (Parte 1.3) e a memória do HiveMQ (Parte 1.4) |
 | `/api/status` sempre "Coletando histórico" | Firmware ainda não publica `decisao` | Parte 5 |
