@@ -17,9 +17,10 @@ env/
 .ipynb_checkpoints/
 
 # ainda fazendo
-/notebooks/analis.ipynb
 /src/data/converter_timestamp_2024.py
 /data/processed/soil2024_com_data_horario.csv
+/src/time_serial/
+/src/tmp/
 # =========================
 # Dataset
 # =========================
@@ -52,3 +53,9 @@ Desktop.ini
 .vscode/
 .idea/
 
+#secrets
+src/data/get_dados_esp/secrets.h
+
+/firmware/secrets.h
+
+/firmware/test/
