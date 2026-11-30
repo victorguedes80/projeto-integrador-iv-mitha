@@ -25,7 +25,7 @@ MQTT_TOPICO_BASE = _env("MQTT_TOPICO_BASE", "irrigacao")  # assina irrigacao/+/d
 OFFLINE_APOS_MIN = int(_env("OFFLINE_APOS_MIN", "3"))
 VERIFICAR_EFEITO_APOS_MIN = int(_env("VERIFICAR_EFEITO_APOS_MIN", "10"))
 AUMENTO_MINIMO_PCT = float(_env("AUMENTO_MINIMO_PCT", "0.5"))  # pontos percentuais
-INTERVALO_FUZZY_MIN = int(_env("INTERVALO_FUZZY_MIN", "10"))
+INTERVALO_FUZZY_MIN = int(_env("INTERVALO_FUZZY_MIN", "1"))
 
 # Sessões do app
 SESSAO_DIAS = int(_env("SESSAO_DIAS", "30"))

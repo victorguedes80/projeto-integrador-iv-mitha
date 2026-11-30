@@ -26,10 +26,15 @@ def processar(topico: str, payload: bytes) -> str:
         linha = regras.interpretar_dados(msg, disp)
         if linha is None:
             return "leitura inválida"
-        if repo.inserir_leitura(linha):
-            alertas.ao_receber_leitura(linha)
-            return "leitura gravada"
-        return "leitura repetida"
+        if not repo.inserir_leitura(linha):
+            return "leitura repetida"
+        alertas.ao_receber_leitura(linha)
+        # O firmware atual manda a decisão do Fuzzy junto com os dados.
+        decisao = regras.decisao_da_leitura(msg, linha)
+        if decisao is not None and repo.inserir_decisao(decisao) is not None:
+            alertas.ao_receber_decisao(decisao)
+            return "leitura e decisão gravadas"
+        return "leitura gravada"
 
     if topico.endswith("/decisao"):
         linha = regras.interpretar_decisao(msg, disp)

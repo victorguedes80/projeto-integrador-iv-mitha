@@ -91,6 +91,59 @@ def interpretar_decisao(msg: dict, dispositivo: str) -> dict | None:
     }
 
 
+# Estado da irrigação enviado pelo firmware dentro de "fuzzy" → ação usada no banco.
+ESTADO_PARA_ACAO = {
+    "sem_estacao": ("sem_estacao", False),
+    "sem_pulso": ("nao_acionar", False),
+    "iniciada": ("acionar", True),
+    "ignorada": ("acionar", False),     # bomba ocupada ou comando manual
+    "falha_timer": ("acionar", False),
+}
+DOSE_MAXIMA_ML = 86.0 * (0.04 / 105.0) * 1000.0  # igual ao firmware (controle.cpp)
+MS_POR_ML = 3000 / 55                             # calibração da bomba: 55 mL em 3 s
+
+
+def decisao_da_leitura(msg: dict, leitura: dict) -> dict | None:
+    """O firmware manda a decisão do Fuzzy dentro da mensagem de dados (campo "fuzzy").
+
+    Converte esse bloco numa linha da tabela decisoes, com o mesmo ts da leitura.
+    Devolve None quando o fuzzy ainda não avaliou (sem histórico) ou o bloco é inválido.
+    """
+    fuzzy = msg.get("fuzzy")
+    if not isinstance(fuzzy, dict):
+        return None
+    irrigacao = fuzzy.get("irrigacao") or {}
+    acao, acionou = ESTADO_PARA_ACAO.get(irrigacao.get("estado"), (None, False))
+    if acao is None:
+        return None
+    intensidade = _num(fuzzy.get("intensidade"))
+    projetada = _num(fuzzy.get("umidade_projetada_pct"))
+    solo = leitura.get("solo_pct")
+    dose = _num(irrigacao.get("volume_estimado_ml")) or 0.0
+    duracao = _int(irrigacao.get("duracao_ms")) or 0
+    if not dose and intensidade:
+        dose = DOSE_MAXIMA_ML * intensidade
+    if not duracao and dose:
+        duracao = round(dose * MS_POR_ML)
+    return {
+        "dispositivo": leitura["dispositivo"],
+        "ts": leitura["ts"],
+        "acao": acao,
+        "classe": None,
+        "solo_pct": solo,
+        "solo_projetado": projetada,
+        # o firmware projeta 1 intervalo de coleta (1 min) à frente
+        "tendencia_pct_min": None if projetada is None or solo is None else projetada - solo,
+        "temp": leitura.get("temp"),
+        "ur": leitura.get("ur"),
+        "dpv_kpa": _num(fuzzy.get("dpv_kpa")),
+        "intensidade": intensidade,
+        "dose_ml": dose,
+        "duracao_ms": duracao,
+        "acionou": acionou,
+    }
+
+
 def leitura_anormal(leitura: dict) -> str | None:
     """Devolve a descrição do problema se a leitura de solo parecer defeito do sensor."""
     adc, pct = leitura.get("solo_adc"), leitura.get("solo_pct")
@@ -138,14 +191,14 @@ def calcular_status(
 
     if ultima_decisao is None or ultima_decisao["acao"] == "aguardando_historico":
         return {"estado": "em_espera", "titulo": "Em espera",
-                "descricao": "Coletando histórico: a primeira decisão sai após 20 min"}
+                "descricao": "Coletando histórico: a primeira decisão sai em poucos minutos"}
 
     idade = agora - ultima_decisao["ts"]
     if ultima_decisao["acao"] == "sem_estacao":
         return {"estado": "sem_dados_clima", "titulo": "Sem dados do clima",
                 "descricao": "Open-Meteo indisponível · sem DPV, o fuzzy não aciona a bomba"}
 
-    if ultima_decisao["acao"] == "acionar" and ultima_decisao.get("acionou") and idade <= timedelta(minutes=intervalo_fuzzy_min):
+    if ultima_decisao["acao"] == "acionar" and ultima_decisao.get("acionou") and idade <= timedelta(minutes=max(intervalo_fuzzy_min, 10)):
         hora = ultima_decisao["ts"].astimezone(timezone(timedelta(hours=-3))).strftime("%H:%M")
         return {"estado": "irrigando", "titulo": "Irrigação feita agora",
                 "descricao": f"Às {hora} · {rotulo_fuzzy(ultima_decisao)} · {formatar_dose(ultima_decisao)}"}

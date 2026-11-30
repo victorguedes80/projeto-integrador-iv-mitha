@@ -76,3 +76,28 @@ def test_status_irrigando_e_espera():
     d2 = {"acao": "nao_acionar", "acionou": False, "ts": AGORA - timedelta(minutes=4)}
     s2 = regras.calcular_status(_leitura(1), d2, AGORA)
     assert s2["estado"] == "em_espera" and "6 min" in s2["descricao"]
+
+
+def _leitura_fuzzy(pct=40.0):
+    return {"dispositivo": "esp32-01", "ts": AGORA, "solo_pct": pct, "temp": 31.0, "ur": 55.0}
+
+
+def test_decisao_embutida_irrigacao_iniciada():
+    msg = {"fuzzy": {"umidade_projetada_pct": 39.5, "dpv_kpa": 2.04, "centroide": 0.61, "intensidade": 0.42,
+                     "irrigacao": {"estado": "iniciada", "duracao_ms": 750, "volume_estimado_ml": 13.75}}}
+    d = regras.decisao_da_leitura(msg, _leitura_fuzzy())
+    assert d["acao"] == "acionar" and d["acionou"] is True
+    assert d["dose_ml"] == 13.75 and d["duracao_ms"] == 750 and d["ts"] == AGORA
+    assert abs(d["tendencia_pct_min"] - (-0.5)) < 1e-9 and d["temp"] == 31.0
+
+
+def test_decisao_embutida_sem_pulso_sem_estacao_e_ausente():
+    sem_pulso = {"fuzzy": {"umidade_projetada_pct": 70, "dpv_kpa": 0.5, "intensidade": 0,
+                           "irrigacao": {"estado": "sem_pulso", "duracao_ms": 0, "volume_estimado_ml": 0}}}
+    d = regras.decisao_da_leitura(sem_pulso, _leitura_fuzzy(70))
+    assert d["acao"] == "nao_acionar" and d["acionou"] is False and d["dose_ml"] == 0
+    sem_est = {"fuzzy": {"umidade_projetada_pct": 30, "dpv_kpa": None, "intensidade": None,
+                         "irrigacao": {"estado": "sem_estacao"}}}
+    assert regras.decisao_da_leitura(sem_est, _leitura_fuzzy())["acao"] == "sem_estacao"
+    assert regras.decisao_da_leitura({"fuzzy": None}, _leitura_fuzzy()) is None
+    assert regras.decisao_da_leitura({}, _leitura_fuzzy()) is None
