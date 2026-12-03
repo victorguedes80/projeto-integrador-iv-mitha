@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Coleção "Cores" do Figma, com os modos Claro e Escuro.
 /// Acesse com `MithaColors.of(context).agua`.

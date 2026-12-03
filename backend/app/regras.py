@@ -149,7 +149,9 @@ def leitura_anormal(leitura: dict) -> str | None:
     adc, pct = leitura.get("solo_adc"), leitura.get("solo_pct")
     if adc is not None and (adc <= 0 or adc >= 4095):
         return f"Sensor de solo no limite do conversor (ADC {adc}): verifique a ligação"
-    if pct is not None and (pct <= 0 or pct >= 100):
+    # Com a calibração (03/12/2026), 0% é solo muito seco e 50% é saturação:
+    # só valores fora de 0–100% indicam defeito.
+    if pct is not None and (pct < 0 or pct > 100):
         return f"Umidade do solo em {pct:.0f}%: verifique o sensor"
     return None
 

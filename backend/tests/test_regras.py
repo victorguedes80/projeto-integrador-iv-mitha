@@ -38,7 +38,9 @@ def test_interpretar_decisao():
 
 def test_leitura_anormal():
     assert regras.leitura_anormal({"solo_adc": 4095, "solo_pct": 0}) is not None
-    assert regras.leitura_anormal({"solo_adc": 2100, "solo_pct": 0}).startswith("Umidade do solo em 0%")
+    assert regras.leitura_anormal({"solo_adc": 2100, "solo_pct": 0}) is None  # solo muito seco é válido
+    assert regras.leitura_anormal({"solo_adc": 1056, "solo_pct": 50}) is None  # saturação é válida
+    assert regras.leitura_anormal({"solo_adc": 2100, "solo_pct": 338}).startswith("Umidade do solo em 338%")
     assert regras.leitura_anormal({"solo_adc": 2100, "solo_pct": 24}) is None
 
 

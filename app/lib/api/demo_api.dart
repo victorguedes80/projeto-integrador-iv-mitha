@@ -12,7 +12,7 @@ class DemoMithaApi implements MithaApi {
           descricao: 'A umidade não subiu 10 min após irrigar (22,0% → 21,9%).',
           criadoEm: agora.subtract(const Duration(minutes: 40)), lido: false, decisaoId: 1),
       Alerta(id: 3, tipo: 'leitura_anormal', severidade: 'atencao', titulo: 'Leitura estranha',
-          descricao: 'Umidade do solo em 0%: verifique o sensor',
+          descricao: 'Sensor de solo no limite do conversor (ADC 4095): verifique a ligação',
           criadoEm: agora.subtract(const Duration(hours: 3)), lido: false),
       Alerta(id: 2, tipo: 'sem_estacao', severidade: 'atencao', titulo: 'Sem dados do clima',
           descricao: 'Open-Meteo indisponível há 45 min', criadoEm: agora.subtract(const Duration(days: 1)), lido: true),

@@ -40,6 +40,20 @@ void main() {
       expect(l.ts.isUtc, isTrue);
     });
 
+    test('estado do solo pela umidade volumétrica', () {
+      Leitura com(double pct) => Leitura.fromJson({'ts': '2026-12-03T15:00:00+00:00', 'solo_pct': pct, 'solo_adc': 2000});
+      // 0% é solo muito seco, não defeito do sensor
+      expect(com(0).soloAnormal, isFalse);
+      expect(com(0).estadoSolo, 'Seco');
+      expect(com(21.4).estadoSolo, 'Seco');
+      expect(com(22.8).estadoSolo, 'Moderado');
+      expect(com(24.2).estadoSolo, 'Úmido');
+      expect(com(49.9).estadoSolo, 'Úmido');
+      expect(com(50).estadoSolo, 'Encharcado');
+      expect(com(50).soloEncharcado, isTrue);
+      expect(com(50).soloAnormal, isFalse);
+    });
+
     test('historico', () {
       final h = Historico.fromJson({
         'inicio': '2026-11-23T03:00:00+00:00',

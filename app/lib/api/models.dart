@@ -41,13 +41,35 @@ class Leitura {
         ur: _num(j['ur']),
       );
 
-  /// Sensor de solo no limite do conversor ou em 0%/100%: provável defeito.
+  /// Sensor de solo no limite do conversor ou com umidade impossível: provável defeito.
+  /// Com a calibração de 03/12/2026, 0% é um valor válido (solo muito seco).
   bool get soloAnormal =>
       (soloAdc != null && (soloAdc! <= 0 || soloAdc! >= 4095)) ||
-      (soloPct != null && (soloPct! <= 0 || soloPct! >= 100));
+      (soloPct != null && (soloPct! < 0 || soloPct! > 100));
+
+  /// Estado do solo pela umidade volumétrica: o conjunto do Fuzzy DPV com maior
+  /// pertinência (seco, moderado ou úmido) e "Encharcado" a partir da saturação
+  /// medida na calibração (50%).
+  String? get estadoSolo => soloPct == null ? null : estadoDoSolo(soloPct!);
+  bool get soloEncharcado => soloPct != null && soloPct! >= limiteEncharcado;
 
   /// O sensor de chuva mede molhamento (0–100%). Acima de 30% consideramos chuva.
   bool? get chovendo => chuvaPct == null ? null : chuvaPct! >= 30;
+}
+
+/// Saturação do solo do vaso, medida na calibração (data/calibracao/).
+const double limiteEncharcado = 50.0;
+
+/// Cruzamentos das funções de pertinência do Fuzzy DPV (seco: 20,17–22,79;
+/// moderado: 20,17–22,79–25,44; úmido: a partir de 22,79–25,44).
+const double _secoModerado = 21.48;
+const double _moderadoUmido = 24.12;
+
+String estadoDoSolo(double pct) {
+  if (pct >= limiteEncharcado) return 'Encharcado';
+  if (pct >= _moderadoUmido) return 'Úmido';
+  if (pct >= _secoModerado) return 'Moderado';
+  return 'Seco';
 }
 
 /// GET /dispositivo
