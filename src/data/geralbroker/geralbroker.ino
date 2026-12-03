@@ -406,10 +406,40 @@ void aplicarHoraSerial(const char* linha) {
   definirRelogio(ts, "Monitor Serial");
 }
 
+// Modo de calibracao do sensor de solo: mediana de 51 leituras
+// do AO em milivolts (analogReadMilliVolts corrige parte da
+// nao linearidade do ADC do ESP32). Leva cerca de 1 s.
+void lerCalibracaoSolo() {
+  const int N = 51;
+  uint32_t mv[N];
+
+  for (int i = 0; i < N; i++) {
+    mv[i] = analogReadMilliVolts(SOLO_AO);
+    delay(20);
+  }
+
+  // Ordenacao simples (insertion sort) para achar a mediana
+  for (int i = 1; i < N; i++) {
+    uint32_t v = mv[i];
+    int j = i - 1;
+    while (j >= 0 && mv[j] > v) { mv[j + 1] = mv[j]; j--; }
+    mv[j + 1] = v;
+  }
+
+  Serial.printf(
+    "CAL solo: mediana=%lu mV (min=%lu, max=%lu) | DO=%d\n",
+    (unsigned long)mv[N / 2],
+    (unsigned long)mv[0],
+    (unsigned long)mv[N - 1],
+    digitalRead(SOLO_DO)
+  );
+}
+
 // Le a serial sem bloquear o loop.
 // Aceita a hora (ver acima) e comandos da bomba:
 //   B5 = liga a bomba por 5 s (maximo 10 s)
 //   B0 = desliga a bomba
+//   C  = leitura de calibracao do sensor de solo (mV)
 void lerHoraSerial() {
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
@@ -422,7 +452,10 @@ void lerHoraSerial() {
       bufferSerial[tamanhoBufferSerial] = '\0';
 
       // "B5" = bomba por 5 s; "B0" = desliga
-      if (bufferSerial[0] == 'B' || bufferSerial[0] == 'b') {
+      if ((bufferSerial[0] == 'C' || bufferSerial[0] == 'c') &&
+          bufferSerial[1] == '\0') {
+        lerCalibracaoSolo();
+      } else if (bufferSerial[0] == 'B' || bufferSerial[0] == 'b') {
         unsigned long seg = strtoul(bufferSerial + 1, nullptr, 10);
         ligarBomba(seg * 1000UL);
       } else {
