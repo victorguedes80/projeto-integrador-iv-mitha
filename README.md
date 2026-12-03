@@ -280,7 +280,7 @@ Além do dataset do Mendeley, o MITHA coleta dados próprios em campo com um **E
 
 Abra `firmware/firmware.ino` na IDE do Arduino. O sketch de teste da bomba continua em `src/data/geralbroker/geralbroker.ino`. Os módulos do firmware ficam na mesma pasta:
 
-- `sensores.cpp` lê e calibra os sensores locais.
+- `sensores.cpp` lê os sensores locais e converte a leitura do solo em umidade volumétrica pela curva de `calibracao_solo.h`.
 - `servidor.cpp` cuida de Wi-Fi, MQTT, fila offline e Open-Meteo.
 - `relogio.cpp` sincroniza o relógio e aceita o ajuste pelo Monitor Serial.
 - `controle.cpp` mantém o histórico de umidade e registra a decisão do fuzzy. `controlador_fuzzy.cpp` contém as regras e a defuzzificação.
@@ -302,7 +302,7 @@ Exemplo de mensagem publicada:
 
 ```json
 {
-  "solo":    {"ts": 1796004028, "adc": 4095, "do": 1, "pct": 0},
+  "solo":    {"ts": 1796004028, "adc": 1873, "do": 1, "mv": 1504, "pct": 25.0},
   "chuva":   {"ts": 1796004028, "adc": 4095, "do": 1, "pct": 0},
   "estacao": {"ts": 1796004000, "ts_consulta": 1796004027, "temp": 27.3, "ur": 79},
   "fuzzy": {
@@ -320,7 +320,9 @@ Exemplo de mensagem publicada:
 | `ts` | Timestamp Unix (UTC) da leitura |
 | `adc` | Valor bruto do conversor analógico (0–4095) |
 | `do` | Saída digital do módulo do sensor |
-| `pct` | Percentual estimado pela calibração provisória |
+| `solo.mv` | Mediana de 21 leituras do AO do solo, em milivolts |
+| `solo.pct` | Umidade volumétrica do solo (%), convertida de `solo.mv` pela curva de calibração (0 a 50 %) |
+| `chuva.pct` | Molhamento estimado pela calibração provisória do sensor de chuva (%) |
 | `estacao.ts` | Horário dos dados informado pela Open-Meteo |
 | `estacao.ts_consulta` | Horário em que o ESP fez a consulta |
 | `temp` / `ur` | Temperatura (°C) e umidade relativa do ar (%) |
@@ -334,6 +336,35 @@ Exemplo de mensagem publicada:
 Até a primeira consulta válida, `estacao` é `null`. Nas duas primeiras coletas, `fuzzy` é `null` enquanto o histórico é formado. Depois disso, cada coleta traz a avaliação correspondente. Em uma avaliação sem dados da estação, o estado é `sem_estacao` e DPV, centroide e intensidade são `null`.
 
 Quando o estado é `iniciada`, a duração e o volume registram o pulso programado. Uma intervenção manual posterior pode alterar a duração efetiva. Os demais estados (`sem_pulso`, `ignorada`, `falha_timer` e `sem_estacao`) registram zero em duração e volume.
+
+### Calibração do sensor de umidade do solo
+
+O sensor de solo é resistivo (módulo com saídas AO e DO, alimentado em 3,3 V) e o fabricante não fornece curva de conversão. A curva foi medida em 03/12/2026 pelo método gravimétrico, com o solo do vaso:
+
+1. 500 mL de solo seco num pote, compactado como no vaso.
+2. Adição de água em etapas de 25 mL (5 % do volume), com mistura e compactação a cada etapa.
+3. Em cada etapa, leitura com o comando `C` do sketch de teste (`src/data/geralbroker/geralbroker.ino`): mediana de 51 leituras do AO em milivolts, registrada depois de estabilizar.
+4. Umidade volumétrica de cada etapa: água acumulada ÷ volume de solo × 100. O solo encharcou com 250 mL (50 %).
+
+![Curva de calibração do sensor de umidade do solo](firmware/calibracao_solo.png)
+
+| Umidade volumétrica | Saída AO |
+|---|---|
+| 0 % (seco) | 3171 mV |
+| 20 % | 1631 mV |
+| 25 % | 1504 mV |
+| 30 % | 1434 mV |
+| 50 % (encharcado) | 1056 mV |
+
+Os pontos medidos ficam em `firmware/calibracao_solo.csv`. O script `firmware/ajustar_calibracao_solo.py` gera a partir deles o gráfico e o arquivo `firmware/calibracao_solo.h`, que o firmware usa para converter mV em umidade por interpolação linear entre os pontos. Fora da faixa medida, o valor satura em 0 % ou 50 %:
+
+```bash
+python firmware/ajustar_calibracao_solo.py --csv firmware/calibracao_solo.csv --volume-solo 500
+```
+
+Na faixa usada pelo fuzzy (20 a 25 %), o sensor varia cerca de 25 mV por ponto percentual, e entre 25 e 30 % só 14 mV. Por isso o firmware usa a mediana de 21 leituras. A curva vale para este solo, com o sensor no 3,3 V e na mesma profundidade. Ao trocar o solo ou o sensor, refaça a calibração.
+
+> **Dados anteriores à calibração:** até o commit `6306aaa` (03/12/2026), o `solo.pct` era um percentual provisório entre `SOLO_SECO = 4095` e `SOLO_MOLHADO = 1600`, sem relação com a umidade volumétrica. Registros gravados antes de o firmware calibrado ser instalado no ESP não são comparáveis com os novos. A partir desta versão, as mensagens trazem o campo `solo.mv`, que identifica as leituras calibradas.
 
 ### Broker MQTT
 

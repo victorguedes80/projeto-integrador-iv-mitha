@@ -230,6 +230,9 @@ bool publicarMQTT(Registro& r) {
   doc["solo"]["ts"] = r.solo.ts;
   doc["solo"]["adc"] = r.solo.adc;
   doc["solo"]["do"] = r.solo.digital;
+  // Mediana em mV usada na calibracao: permite recalcular a umidade
+  // se a curva de calibracao_solo.h for refeita
+  doc["solo"]["mv"] = r.solo.mv;
   doc["solo"]["pct"] =
     roundf(r.solo.percentual * 10.0f) / 10.0f;
 
