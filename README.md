@@ -346,7 +346,7 @@ O sensor de solo é resistivo (módulo com saídas AO e DO, alimentado em 3,3 V)
 3. Em cada etapa, leitura com o comando `C` do sketch de teste (`src/data/geralbroker/geralbroker.ino`): mediana de 51 leituras do AO em milivolts, registrada depois de estabilizar.
 4. Umidade volumétrica de cada etapa: água acumulada ÷ volume de solo × 100. O solo encharcou com 250 mL (50 %).
 
-![Curva de calibração do sensor de umidade do solo](firmware/calibracao_solo.png)
+![Curva de calibração do sensor de umidade do solo](data/calibracao/calibracao_solo.png)
 
 | Umidade volumétrica | Saída AO |
 |---|---|
@@ -356,10 +356,10 @@ O sensor de solo é resistivo (módulo com saídas AO e DO, alimentado em 3,3 V)
 | 30 % | 1434 mV |
 | 50 % (encharcado) | 1056 mV |
 
-Os pontos medidos ficam em `firmware/calibracao_solo.csv`. O script `firmware/ajustar_calibracao_solo.py` gera a partir deles o gráfico e o arquivo `firmware/calibracao_solo.h`, que o firmware usa para converter mV em umidade por interpolação linear entre os pontos. Fora da faixa medida, o valor satura em 0 % ou 50 %:
+Os pontos medidos ficam em `data/calibracao/calibracao_solo.csv`. O script `src/data/calibracao/ajustar_calibracao_solo.py` gera a partir deles o gráfico (`data/calibracao/calibracao_solo.png`) e o arquivo `firmware/calibracao_solo.h`, que o firmware usa para converter mV em umidade por interpolação linear entre os pontos. Fora da faixa medida, o valor satura em 0 % ou 50 %:
 
 ```bash
-python firmware/ajustar_calibracao_solo.py --csv firmware/calibracao_solo.csv --volume-solo 500
+python src/data/calibracao/ajustar_calibracao_solo.py --csv data/calibracao/calibracao_solo.csv --volume-solo 500 --saida-h firmware/calibracao_solo.h
 ```
 
 Na faixa usada pelo fuzzy (20 a 25 %), o sensor varia cerca de 25 mV por ponto percentual, e entre 25 e 30 % só 14 mV. Por isso o firmware usa a mediana de 21 leituras. A curva vale para este solo, com o sensor no 3,3 V e na mesma profundidade. Ao trocar o solo ou o sensor, refaça a calibração.

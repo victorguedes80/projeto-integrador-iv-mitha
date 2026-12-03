@@ -6,11 +6,13 @@ Entrada: CSV com as colunas
 
 Uso (da raiz do repositório):
     python src/data/calibracao/ajustar_calibracao_solo.py \
-        --csv data/calibracao/calibracao_solo.csv --volume-solo 500
+        --csv data/calibracao/calibracao_solo.csv --volume-solo 500 \
+        --saida-h firmware/calibracao_solo.h
 
-Saídas, na mesma pasta do CSV:
-    calibracao_solo.png       gráfico com os pontos e as curvas
-    calibracao_solo.h         código C++ pronto para o firmware (tabela + interpolação)
+Saídas:
+    calibracao_solo.png       gráfico com os pontos e as curvas (na pasta do CSV)
+    calibracao_solo.h         código C++ para o firmware (tabela + interpolação),
+                              no caminho de --saida-h ou, sem ele, na pasta do CSV
 """
 import argparse
 from datetime import date
@@ -28,6 +30,8 @@ def main():
     ap.add_argument("--csv", required=True, type=Path)
     ap.add_argument("--volume-solo", required=True, type=float,
                     help="volume da amostra de solo seco, em mL")
+    ap.add_argument("--saida-h", type=Path, default=None,
+                    help="onde gravar o calibracao_solo.h (padrão: pasta do CSV)")
     args = ap.parse_args()
 
     # Aceita CSV salvo pelo Excel/LibreOffice em português: separador ";"
@@ -74,14 +78,14 @@ def main():
 // Volume da amostra: {args.volume_solo:.0f} mL | {len(d)} pontos
 #pragma once
 
-const int CAL_SOLO_N = {len(d)};
-const uint32_t CAL_SOLO_MV[CAL_SOLO_N] = {{{linhas}}};   // crescente
-const float CAL_SOLO_THETA[CAL_SOLO_N] = {{{thetas}}};   // umidade volumetrica (%)
+static const int CAL_SOLO_N = {len(d)};
+static const uint32_t CAL_SOLO_MV[CAL_SOLO_N] = {{{linhas}}};   // crescente
+static const float CAL_SOLO_THETA[CAL_SOLO_N] = {{{thetas}}};   // umidade volumetrica (%)
 
 // Converte a mediana em mV do AO para umidade volumetrica (%),
 // por interpolacao linear entre os pontos medidos.
 // Fora da faixa calibrada, satura no ponto mais proximo.
-float umidadeVolumetrica(uint32_t mv) {{
+inline float umidadeVolumetrica(uint32_t mv) {{
   if (mv <= CAL_SOLO_MV[0]) return CAL_SOLO_THETA[0];
   if (mv >= CAL_SOLO_MV[CAL_SOLO_N - 1]) return CAL_SOLO_THETA[CAL_SOLO_N - 1];
   for (int i = 1; i < CAL_SOLO_N; i++) {{
@@ -93,8 +97,9 @@ float umidadeVolumetrica(uint32_t mv) {{
   return CAL_SOLO_THETA[CAL_SOLO_N - 1];
 }}
 """
-    args.csv.with_name("calibracao_solo.h").write_text(cpp)
-    print("Gerados: calibracao_solo.png e calibracao_solo.h")
+    saida_h = args.saida_h or args.csv.with_name("calibracao_solo.h")
+    saida_h.write_text(cpp)
+    print(f"Gerados: {args.csv.with_name('calibracao_solo.png')} e {saida_h}")
 
 
 if __name__ == "__main__":
