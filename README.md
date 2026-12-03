@@ -321,7 +321,7 @@ Exemplo de mensagem publicada:
 | `adc` | Valor bruto do conversor analógico (0–4095) |
 | `do` | Saída digital do módulo do sensor |
 | `solo.mv` | Mediana de 21 leituras do AO do solo, em milivolts |
-| `solo.pct` | Umidade volumétrica do solo (%), convertida de `solo.mv` pela curva de calibração (0 a 50 %) |
+| `solo.pct` | Umidade volumétrica do solo (%), convertida de `solo.mv` pela curva de calibração (0 a 50 % medidos; até ~71 % por extrapolação além da saturação) |
 | `chuva.pct` | Molhamento estimado pela calibração provisória do sensor de chuva (%) |
 | `estacao.ts` | Horário dos dados informado pela Open-Meteo |
 | `estacao.ts_consulta` | Horário em que o ESP fez a consulta |
@@ -354,12 +354,15 @@ O sensor de solo é resistivo (módulo com saídas AO e DO, alimentado em 3,3 V)
 | 20 % | 1631 mV |
 | 25 % | 1504 mV |
 | 30 % | 1434 mV |
-| 50 % (encharcado) | 1056 mV |
+| 50 % (saturação medida) | 1056 mV |
+| ~71 % (extrapolado, água livre no vaso) | 660 mV |
 
-Os pontos medidos ficam em `data/calibracao/calibracao_solo.csv`. O script `src/data/calibracao/ajustar_calibracao_solo.py` gera a partir deles o gráfico (`data/calibracao/calibracao_solo.png`) e o arquivo `firmware/calibracao_solo.h`, que o firmware usa para converter mV em umidade por interpolação linear entre os pontos. Fora da faixa medida, o valor satura em 0 % ou 50 %:
+Os pontos medidos ficam em `data/calibracao/calibracao_solo.csv`. O script `src/data/calibracao/ajustar_calibracao_solo.py` gera a partir deles o gráfico (`data/calibracao/calibracao_solo.png`) e o arquivo `firmware/calibracao_solo.h`, que o firmware usa para converter mV em umidade por interpolação linear entre os pontos. Acima de 3171 mV o valor fica em 0 %.
+
+O solo saturou com 50 %. Com mais água, a leitura continuou caindo até cerca de 660 mV (vaso totalmente encharcado), mas essa água fica livre e não é retida nos poros. Para a umidade continuar subindo nessa situação, a curva é estendida até 660 mV com a inclinação do último trecho medido (opção `--extrapolar-ate-mv`), chegando a ~71 %. Valores acima de 50 % indicam excesso de água no vaso, e não umidade retida no solo. Abaixo de 660 mV o valor fica em ~71 %:
 
 ```bash
-python src/data/calibracao/ajustar_calibracao_solo.py --csv data/calibracao/calibracao_solo.csv --volume-solo 500 --saida-h firmware/calibracao_solo.h
+python src/data/calibracao/ajustar_calibracao_solo.py --csv data/calibracao/calibracao_solo.csv --volume-solo 500 --extrapolar-ate-mv 660 --saida-h firmware/calibracao_solo.h
 ```
 
 Na faixa usada pelo fuzzy (20 a 25 %), o sensor varia cerca de 25 mV por ponto percentual, e entre 25 e 30 % só 14 mV. Por isso o firmware usa a mediana de 21 leituras. A curva vale para este solo, com o sensor no 3,3 V e na mesma profundidade. Ao trocar o solo ou o sensor, refaça a calibração.
