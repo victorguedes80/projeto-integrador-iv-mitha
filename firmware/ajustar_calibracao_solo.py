@@ -1,0 +1,101 @@
+"""Ajusta a curva do sensor de umidade do solo: mV (AO) -> umidade volumétrica (%).
+
+Entrada: CSV com as colunas
+    agua_total_ml  água acumulada adicionada à amostra até aquela etapa (0 = solo seco)
+    mv             mediana do comando "C" do firmware naquela etapa
+
+Uso (da raiz do repositório):
+    python src/data/calibracao/ajustar_calibracao_solo.py \
+        --csv data/calibracao/calibracao_solo.csv --volume-solo 500
+
+Saídas, na mesma pasta do CSV:
+    calibracao_solo.png       gráfico com os pontos e as curvas
+    calibracao_solo.h         código C++ pronto para o firmware (tabela + interpolação)
+"""
+import argparse
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--csv", required=True, type=Path)
+    ap.add_argument("--volume-solo", required=True, type=float,
+                    help="volume da amostra de solo seco, em mL")
+    args = ap.parse_args()
+
+    # Aceita CSV salvo pelo Excel/LibreOffice em português: separador ";"
+    # e vírgula decimal, além do formato padrão (",", ponto decimal)
+    d = pd.read_csv(args.csv, sep=None, engine="python", dtype=str)
+    d.columns = [c.strip() for c in d.columns]
+    for col in ("agua_total_ml", "mv"):
+        d[col] = pd.to_numeric(d[col].str.strip().str.replace(",", ".", regex=False), errors="coerce")
+    d = d.dropna(subset=["agua_total_ml", "mv"])
+    d["theta"] = d.agua_total_ml / args.volume_solo * 100
+    # Etapas repetidas com a mesma água viram uma média
+    d = d.groupby("theta", as_index=False).mv.mean().sort_values("mv")
+
+    if len(d) < 4:
+        raise SystemExit("Meça pelo menos 4 etapas (de preferência 6 a 10).")
+
+    mv, theta = d.mv.to_numpy(), d.theta.to_numpy()
+    # No sensor resistivo, mais mV = solo mais seco: theta deve cair quando mV sobe
+    if np.any(np.diff(theta) > 0):
+        print("AVISO: a curva não é monotônica (umidade subiu com mV maior).")
+        print("       Refaça as etapas fora da tendência antes de usar no firmware.")
+
+    coef = np.polyfit(mv, theta, 2)
+    pred = np.polyval(coef, mv)
+    r2 = 1 - np.sum((theta - pred) ** 2) / np.sum((theta - theta.mean()) ** 2)
+    print(f"Pontos: {len(d)} | faixa {mv.min():.0f}-{mv.max():.0f} mV | "
+          f"umidade {theta.min():.1f}-{theta.max():.1f} %")
+    print(f"Polinômio de 2º grau (só para comparação): R² = {r2:.3f}")
+
+    # Gráfico
+    xs = np.linspace(mv.min(), mv.max(), 200)
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    ax.plot(mv, theta, "o-", label="Tabela (usada no firmware)")
+    ax.plot(xs, np.polyval(coef, xs), "--", label=f"Polinômio 2º grau (R²={r2:.3f})")
+    ax.set(xlabel="Saída AO do sensor (mV)", ylabel="Umidade volumétrica (%)",
+           title="Calibração do sensor de umidade do solo")
+    ax.grid(alpha=.3); ax.legend()
+    fig.tight_layout(); fig.savefig(args.csv.with_name("calibracao_solo.png"), dpi=150)
+
+    # Código C++
+    linhas = ", ".join(f"{v:.0f}" for v in mv)
+    thetas = ", ".join(f"{v:.2f}f" for v in theta)
+    cpp = f"""// Gerado por ajustar_calibracao_solo.py em {date.today()}
+// Volume da amostra: {args.volume_solo:.0f} mL | {len(d)} pontos
+#pragma once
+
+const int CAL_SOLO_N = {len(d)};
+const uint32_t CAL_SOLO_MV[CAL_SOLO_N] = {{{linhas}}};   // crescente
+const float CAL_SOLO_THETA[CAL_SOLO_N] = {{{thetas}}};   // umidade volumetrica (%)
+
+// Converte a mediana em mV do AO para umidade volumetrica (%),
+// por interpolacao linear entre os pontos medidos.
+// Fora da faixa calibrada, satura no ponto mais proximo.
+float umidadeVolumetrica(uint32_t mv) {{
+  if (mv <= CAL_SOLO_MV[0]) return CAL_SOLO_THETA[0];
+  if (mv >= CAL_SOLO_MV[CAL_SOLO_N - 1]) return CAL_SOLO_THETA[CAL_SOLO_N - 1];
+  for (int i = 1; i < CAL_SOLO_N; i++) {{
+    if (mv <= CAL_SOLO_MV[i]) {{
+      float t = (float)(mv - CAL_SOLO_MV[i - 1]) / (CAL_SOLO_MV[i] - CAL_SOLO_MV[i - 1]);
+      return CAL_SOLO_THETA[i - 1] + t * (CAL_SOLO_THETA[i] - CAL_SOLO_THETA[i - 1]);
+    }}
+  }}
+  return CAL_SOLO_THETA[CAL_SOLO_N - 1];
+}}
+"""
+    args.csv.with_name("calibracao_solo.h").write_text(cpp)
+    print("Gerados: calibracao_solo.png e calibracao_solo.h")
+
+
+if __name__ == "__main__":
+    main()

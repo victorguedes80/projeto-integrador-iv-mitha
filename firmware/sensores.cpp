@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include "relogio.h"
+#include "calibracao_solo.h"
 
 namespace {
 #define SOLO_AO 36
@@ -10,20 +11,33 @@ namespace {
 #define RAIN_AO 39
 #define RAIN_DO 26
 
-// Sensor de umidade do solo
-const int SOLO_SECO = 4095;
-const int SOLO_MOLHADO = 1600;
-
 // Sensor de chuva
 const int CHUVA_SECO = 4095;
 const int CHUVA_MOLHADO = 1700;
 
-float calcularUmidadeSolo(int adc) {
-  float umidade = 100.0 *
-    (SOLO_SECO - adc) /
-    (SOLO_SECO - SOLO_MOLHADO);
+// Mediana de n leituras do AO do solo em milivolts.
+// analogReadMilliVolts corrige parte da nao linearidade do ADC;
+// a mediana descarta os picos de ruido do sensor resistivo.
+uint32_t medianaSoloMv(int n = 21) {
+  uint32_t mv[21];
+  if (n > 21) n = 21;
 
-  return constrain(umidade, 0.0, 100.0);
+  for (int i = 0; i < n; i++) {
+    mv[i] = analogReadMilliVolts(SOLO_AO);
+    delay(5);
+  }
+
+  for (int i = 1; i < n; i++) {
+    uint32_t v = mv[i];
+    int j = i - 1;
+    while (j >= 0 && mv[j] > v) {
+      mv[j + 1] = mv[j];
+      j--;
+    }
+    mv[j + 1] = v;
+  }
+
+  return mv[n / 2];
 }
 
 float calcularMolhamento(int adc) {
@@ -49,11 +63,14 @@ void lerSensores(LeituraSensor& solo, LeituraSensor& chuva) {
 
   // Solo
   solo.ts = ts;
-  solo.adc = analogRead(SOLO_AO);
+  solo.adc = analogRead(SOLO_AO);        // valor bruto, para comparacao
+  solo.mv = medianaSoloMv();
   solo.digital = digitalRead(SOLO_DO);
 
+  // Umidade volumetrica (%) pela curva medida em 03/12/2026
+  // (calibracao_solo.h, solo do vaso, sensor no 3V3)
   solo.percentual =
-    calcularUmidadeSolo(solo.adc);
+    umidadeVolumetrica(solo.mv);
 
   // Chuva
   chuva.ts = ts;
@@ -66,9 +83,10 @@ void lerSensores(LeituraSensor& solo, LeituraSensor& chuva) {
   Serial.println("\n--- Sensores locais ---");
 
   Serial.printf(
-    "Solo | TS: %lu | AO: %d | DO: %d | Umidade estimada: %.1f %%\n",
+    "Solo | TS: %lu | AO: %d | %lu mV | DO: %d | Umidade volumetrica: %.1f %%\n",
     (unsigned long)solo.ts,
     solo.adc,
+    (unsigned long)solo.mv,
     solo.digital,
     solo.percentual
   );
