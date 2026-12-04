@@ -10,7 +10,9 @@ enum SystemState {
   emEspera('em_espera'),
   irrigando('irrigando'),
   semDadosClima('sem_dados_clima'),
-  offline('offline');
+  offline('offline'),
+  pausado('pausado'),
+  chuva('chuva');
 
   const SystemState(this.api);
   final String api;
@@ -35,6 +37,8 @@ class StatusCard extends StatelessWidget {
       SystemState.irrigando => (MithaIcons.irrigacao, c.agua, false),
       SystemState.semDadosClima => (MithaIcons.alerta, c.alerta, true),
       SystemState.offline => (MithaIcons.wifiOff, c.erro, true),
+      SystemState.pausado => (MithaIcons.relogio, c.alerta, true),
+      SystemState.chuva => (MithaIcons.chuva, c.agua, false),
     };
 
     return MithaCard(

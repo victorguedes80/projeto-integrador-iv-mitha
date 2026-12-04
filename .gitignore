@@ -55,8 +55,9 @@ Desktop.ini
 .vscode/
 .idea/
 
-#secrets
+#secrets (credenciais de Wi-Fi e MQTT nunca vão para o Git)
 src/data/get_dados_esp/secrets.h
+/src/data/geralbroker/secrets.h
 
 /firmware/secrets.h
 

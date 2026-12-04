@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS leituras (
     ts_reconstruido BOOLEAN     NOT NULL DEFAULT false,
     UNIQUE (dispositivo, ts)                       -- evita duplicar mensagens retidas/reenviadas
 );
+-- Bloqueios informados pelo firmware em cada leitura (campo "controle").
+ALTER TABLE leituras ADD COLUMN IF NOT EXISTS pausa_ate      TIMESTAMPTZ;  -- pausa remota em vigor no ESP32
+ALTER TABLE leituras ADD COLUMN IF NOT EXISTS bloqueio_chuva BOOLEAN;      -- irrigação bloqueada pela chuva
 CREATE INDEX IF NOT EXISTS leituras_ts_idx ON leituras (dispositivo, ts DESC);
 CREATE INDEX IF NOT EXISTS leituras_recebido_idx ON leituras (recebido_em DESC);
 
@@ -25,7 +28,7 @@ CREATE TABLE IF NOT EXISTS decisoes (
     dispositivo       TEXT        NOT NULL,
     ts                TIMESTAMPTZ NOT NULL,
     recebido_em       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    acao              TEXT        NOT NULL,        -- acionar | nao_acionar | sem_estacao | aguardando_historico
+    acao              TEXT        NOT NULL,        -- acionar | nao_acionar | sem_estacao | aguardando_historico | pausada | chuva
     classe            TEXT,                        -- nula | baixa | moderada | alta | muito_alta
     solo_pct          REAL,
     solo_projetado    REAL,
@@ -72,6 +75,7 @@ CREATE TABLE IF NOT EXISTS configuracoes (
 );
 INSERT INTO configuracoes (chave, valor) VALUES ('fase_cultura', 'frutificacao')
 ON CONFLICT (chave) DO NOTHING;
+-- 'pausa_ate': fim da pausa remota (ISO 8601, UTC) ou vazio quando o fuzzy está ativo.
 
 CREATE TABLE IF NOT EXISTS usuarios (
     id         BIGSERIAL PRIMARY KEY,

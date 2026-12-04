@@ -26,12 +26,40 @@ class DemoMithaApi implements MithaApi {
     'sensor_offline': true, 'leitura_anormal': true, 'sem_efeito': true, 'sem_estacao': false, 'concluida': false,
   };
   String _fase = 'frutificacao';
+  DateTime? _pausaAte;
+
+  bool get _pausado => _pausaAte != null && _pausaAte!.isAfter(DateTime.now());
+  PausaIrrigacao get _pausa => PausaIrrigacao(
+      pausado: _pausado, pausaAte: _pausado ? _pausaAte : null, confirmado: true, enviado: true);
 
   Future<T> _atraso<T>(T v) => Future.delayed(const Duration(milliseconds: 350), () => v);
 
   @override
-  Future<StatusSistema> status() => _atraso(StatusSistema(
-      estado: 'em_espera', titulo: 'Em espera', descricao: 'Solo adequado · próxima decisão em 4 min'));
+  Future<StatusSistema> status() => _atraso(_pausado
+      ? StatusSistema(
+          estado: 'pausado',
+          titulo: 'Irrigação pausada',
+          descricao: 'Retoma às ${_2(_pausaAte!.hour)}:${_2(_pausaAte!.minute)} · '
+              'o fuzzy continua registrando as leituras')
+      : StatusSistema(
+          estado: 'em_espera', titulo: 'Em espera', descricao: 'Solo adequado · próxima decisão em 4 min'));
+
+  static String _2(int n) => n.toString().padLeft(2, '0');
+
+  @override
+  Future<PausaIrrigacao> pausa() => _atraso(_pausa);
+
+  @override
+  Future<PausaIrrigacao> pausarIrrigacao({Duration duracao = duracaoPausaPadrao}) {
+    _pausaAte = DateTime.now().add(duracao);
+    return _atraso(_pausa);
+  }
+
+  @override
+  Future<PausaIrrigacao> retomarIrrigacao() {
+    _pausaAte = null;
+    return _atraso(_pausa);
+  }
 
   @override
   Future<Leitura?> ultimaLeitura() => _atraso(Leitura(

@@ -9,7 +9,7 @@ int? _int(Object? v) => v is num ? v.toInt() : null;
 class StatusSistema {
   StatusSistema({required this.estado, required this.titulo, required this.descricao});
 
-  /// em_espera | irrigando | sem_dados_clima | offline
+  /// em_espera | irrigando | sem_dados_clima | offline | pausado | chuva
   final String estado;
   final String titulo;
   final String descricao;
@@ -70,6 +70,32 @@ String estadoDoSolo(double pct) {
   if (pct >= _moderadoUmido) return 'Úmido';
   if (pct >= _secoModerado) return 'Moderado';
   return 'Seco';
+}
+
+/// Duração do botão "Pausar" do Painel (o backend aceita até 48 h).
+const Duration duracaoPausaPadrao = Duration(hours: 10);
+
+/// GET /irrigacao/pausa, POST /irrigacao/pausa e POST /irrigacao/retomar.
+class PausaIrrigacao {
+  PausaIrrigacao({required this.pausado, this.pausaAte, this.confirmado = false, this.enviado});
+
+  /// true enquanto a irrigação automática está pausada pelo app.
+  final bool pausado;
+  final DateTime? pausaAte;
+
+  /// A última leitura do ESP32 já mostra o mesmo estado (pausado ou ativo).
+  final bool confirmado;
+
+  /// Só nas respostas de pausar/retomar: false se o broker não aceitou o
+  /// comando agora (o servidor reenvia ao reconectar).
+  final bool? enviado;
+
+  factory PausaIrrigacao.fromJson(Map<String, dynamic> j) => PausaIrrigacao(
+        pausado: j['pausado'] == true,
+        pausaAte: _data(j['pausa_ate']),
+        confirmado: j['confirmado'] == true,
+        enviado: j['enviado'] is bool ? j['enviado'] as bool : null,
+      );
 }
 
 /// GET /dispositivo

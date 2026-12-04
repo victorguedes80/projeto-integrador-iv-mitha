@@ -103,3 +103,64 @@ def test_decisao_embutida_sem_pulso_sem_estacao_e_ausente():
     assert regras.decisao_da_leitura(sem_est, _leitura_fuzzy())["acao"] == "sem_estacao"
     assert regras.decisao_da_leitura({"fuzzy": None}, _leitura_fuzzy()) is None
     assert regras.decisao_da_leitura({}, _leitura_fuzzy()) is None
+
+
+# ---------------------------------------------------------------- pausa remota e chuva
+
+def _leitura_ctrl(**extra):
+    base = {"recebido_em": AGORA - timedelta(seconds=30), "pausa_ate": None, "bloqueio_chuva": False}
+    return {**base, **extra}
+
+
+def test_interpretar_dados_com_controle():
+    msg = {"solo": {"ts": TS, "pct": 22}, "controle": {"pausa_ate": TS + 3600, "bloqueio_chuva": True}}
+    r = regras.interpretar_dados(msg, "esp32-01")
+    assert r["pausa_ate"] == AGORA + timedelta(hours=1)
+    assert r["bloqueio_chuva"] is True
+    sem_pausa = regras.interpretar_dados({"solo": {"ts": TS}, "controle": {"pausa_ate": 0, "bloqueio_chuva": False}},
+                                         "esp32-01")
+    assert sem_pausa["pausa_ate"] is None and sem_pausa["bloqueio_chuva"] is False
+    antigo = regras.interpretar_dados({"solo": {"ts": TS}}, "esp32-01")  # firmware sem "controle"
+    assert antigo["pausa_ate"] is None and antigo["bloqueio_chuva"] is None
+
+
+def test_comando_pausa():
+    assert regras.comando_pausa(AGORA + timedelta(hours=10), AGORA) == f'{{"pausa_ate": {TS + 36000}}}'
+    assert regras.comando_pausa(None, AGORA) == '{"pausa_ate": 0}'
+    assert regras.comando_pausa(AGORA - timedelta(minutes=1), AGORA) == '{"pausa_ate": 0}'  # vencida
+
+
+def test_pausa_confirmada():
+    fim = AGORA + timedelta(hours=10)
+    assert regras.pausa_confirmada(fim, _leitura_ctrl(pausa_ate=fim), AGORA)
+    assert not regras.pausa_confirmada(fim, _leitura_ctrl(), AGORA)  # ESP32 ainda sem a pausa
+    assert regras.pausa_confirmada(None, _leitura_ctrl(), AGORA)
+    assert not regras.pausa_confirmada(None, _leitura_ctrl(pausa_ate=fim), AGORA)  # ainda pausado no ESP32
+    assert not regras.pausa_confirmada(fim, {"recebido_em": AGORA}, AGORA)  # firmware antigo
+    assert not regras.pausa_confirmada(fim, None, AGORA)
+
+
+def test_status_pausado():
+    fim = AGORA + timedelta(hours=10)  # 15:00 UTC + 10 h = 22:00 em Fortaleza, mesmo dia
+    decisao = {"acao": "nao_acionar", "ts": AGORA - timedelta(minutes=1)}
+    s = regras.calcular_status(_leitura_ctrl(pausa_ate=fim), decisao, AGORA, pausa_ate=fim)
+    assert s["estado"] == "pausado"
+    assert "hoje às 22:00" in s["descricao"] and "aguardando" not in s["descricao"]
+    pendente = regras.calcular_status(_leitura_ctrl(), decisao, AGORA, pausa_ate=fim)
+    assert "aguardando o ESP32 confirmar" in pendente["descricao"]
+    vencida = regras.calcular_status(_leitura_ctrl(), decisao, AGORA, pausa_ate=AGORA - timedelta(minutes=1))
+    assert vencida["estado"] == "em_espera"
+    # offline tem prioridade sobre a pausa
+    longe = _leitura_ctrl(recebido_em=AGORA - timedelta(minutes=30))
+    assert regras.calcular_status(longe, decisao, AGORA, pausa_ate=fim)["estado"] == "offline"
+
+
+def test_status_chuva_e_decisoes_bloqueadas():
+    decisao = {"acao": "chuva", "ts": AGORA - timedelta(minutes=1)}
+    assert regras.calcular_status(_leitura_ctrl(bloqueio_chuva=True), decisao, AGORA)["estado"] == "chuva"
+    leitura = {"dispositivo": "esp32-01", "ts": AGORA, "solo_pct": 19.0}
+    for estado in ("pausada", "chuva"):
+        msg = {"fuzzy": {"umidade_projetada_pct": 18.9, "dpv_kpa": 1.8, "intensidade": 0.6,
+                         "irrigacao": {"estado": estado, "duracao_ms": 0, "volume_estimado_ml": 0}}}
+        d = regras.decisao_da_leitura(msg, leitura)
+        assert d["acao"] == estado and d["acionou"] is False

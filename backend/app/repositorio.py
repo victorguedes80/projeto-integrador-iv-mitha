@@ -9,9 +9,9 @@ from . import db
 
 SQL_INSERIR_LEITURA = """
 INSERT INTO leituras (dispositivo, ts, solo_pct, solo_adc, solo_do, chuva_pct, chuva_adc, chuva_do,
-                      temp, ur, estacao_ts, ts_reconstruido)
+                      temp, ur, estacao_ts, ts_reconstruido, pausa_ate, bloqueio_chuva)
 VALUES (%(dispositivo)s, %(ts)s, %(solo_pct)s, %(solo_adc)s, %(solo_do)s, %(chuva_pct)s, %(chuva_adc)s,
-        %(chuva_do)s, %(temp)s, %(ur)s, %(estacao_ts)s, %(ts_reconstruido)s)
+        %(chuva_do)s, %(temp)s, %(ur)s, %(estacao_ts)s, %(ts_reconstruido)s, %(pausa_ate)s, %(bloqueio_chuva)s)
 ON CONFLICT (dispositivo, ts) DO NOTHING
 RETURNING id
 """
@@ -219,6 +219,16 @@ def salvar_config(chave: str, valor: str) -> None:
            ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor""",
         {"c": chave, "v": valor},
     )
+
+
+def obter_pausa() -> datetime | None:
+    """Fim da pausa remota pedida pelo app (None = fuzzy ativo)."""
+    valor = obter_config("pausa_ate")
+    return datetime.fromisoformat(valor) if valor else None
+
+
+def salvar_pausa(pausa_ate: datetime | None) -> None:
+    salvar_config("pausa_ate", pausa_ate.isoformat() if pausa_ate else "")
 
 
 # ---------------------------------------------------------------- usuários, sessões e push
