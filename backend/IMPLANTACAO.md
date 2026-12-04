@@ -272,6 +272,40 @@ O backend já grava as leituras de `irrigacao/esp32-01/dados`. Para o status, as
 - Publique **os dois tópicos com retain**.
 - O usuário `mitha-esp32` já pode publicar em `irrigacao/#`, então não há mudança no HiveMQ.
 
+### 5.1 Pausa remota pelo app (tópico de comandos)
+
+O botão **Pausar 10 h** do Painel grava o fim da pausa no banco, e o backend publica `{"pausa_ate": <Unix>}` **com retain** em `irrigacao/esp32-01/comando` (`{"pausa_ate": 0}` para retomar). O ESP32 assina esse tópico. Como a mensagem é retida, ele recebe o último comando sempre que se conecta, mesmo se estava offline na hora do clique. A cada reconexão ao broker, o backend republica o estado salvo no banco.
+
+Isso exige duas permissões novas no HiveMQ:
+
+1. Na VM, abra o arquivo de credenciais da extensão File RBAC (o mesmo da Parte 0).
+2. No papel (`<role>`) usado pelo `mitha-esp32`, acrescente dentro de `<permissions>`:
+
+   ```xml
+   <permission>
+       <topic>irrigacao/esp32-01/comando</topic>
+       <activity>SUBSCRIBE</activity>
+   </permission>
+   ```
+
+3. No papel usado pelo `mitha-registros` (o usuário do backend), acrescente:
+
+   ```xml
+   <permission>
+       <topic>irrigacao/+/comando</topic>
+       <activity>PUBLISH</activity>
+   </permission>
+   ```
+
+4. Salve. A extensão relê o arquivo sozinha em cerca de 1 minuto; para aplicar na hora, reinicie o container do HiveMQ.
+5. Atualize o backend (`git pull` e `docker compose up -d --build`). O esquema do banco ganha as colunas novas automaticamente ao iniciar.
+6. Teste: toque em **Pausar 10 h** no app. No log do backend aparece `Comando de pausa publicado`, e no Monitor Serial do ESP32 aparece `Irrigacao automatica PAUSADA ate ...`. Em até 1 min o Painel troca "Aguardando o ESP32 confirmar" por "O ESP32 confirmou a pausa".
+
+| Sintoma | Causa provável |
+|---|---|
+| ESP32 não recebe (`Falha ao assinar o topico de comandos` ou nada no Serial) | falta a permissão `SUBSCRIBE` do passo 2 |
+| App mostra "O ESP32 recebe o comando quando o servidor reconectar" | o broker recusou ou o backend está desconectado; confira a permissão `PUBLISH` do passo 3 e o log |
+
 ---
 
 ## Parte 6 — Operação do dia a dia

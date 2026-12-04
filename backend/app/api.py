@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, config, regras, repositorio as repo
+from . import auth, coletor, config, regras, repositorio as repo
 
 publico = APIRouter()
 rotas = APIRouter(dependencies=[Depends(auth.usuario_atual)])
@@ -44,8 +44,45 @@ def fazer_login(dados: Login):
 def status():
     """Card/StatusSistema: em_espera | irrigando | sem_dados_clima | offline."""
     s = regras.calcular_status(repo.ultima_recebida(), repo.ultima_decisao(), agora(),
-                               config.OFFLINE_APOS_MIN, config.INTERVALO_FUZZY_MIN)
+                               config.OFFLINE_APOS_MIN, config.INTERVALO_FUZZY_MIN, repo.obter_pausa())
     return {**s, "atualizado_em": agora()}
+
+
+# ---------------------------------------------------------------- Pausa remota
+
+def _estado_pausa(enviado: bool | None = None) -> dict:
+    momento = agora()
+    pausa_ate = repo.obter_pausa()
+    pausado = regras.pausa_em_vigor(pausa_ate, momento)
+    r = {"pausado": pausado, "pausa_ate": pausa_ate if pausado else None,
+         "confirmado": regras.pausa_confirmada(pausa_ate, repo.ultima_recebida(), momento)}
+    if enviado is not None:
+        r["enviado"] = enviado
+    return r
+
+
+class Pausa(BaseModel):
+    horas: float = Field(default=10, gt=0, le=48)
+
+
+@rotas.get("/irrigacao/pausa")
+def ler_pausa():
+    return _estado_pausa()
+
+
+@rotas.post("/irrigacao/pausa")
+def pausar(p: Pausa | None = None):
+    """Pausa a irrigação automática por `horas` (padrão 10 h) a partir de agora."""
+    horas = p.horas if p else 10
+    repo.salvar_pausa(agora() + timedelta(hours=horas))
+    return _estado_pausa(coletor.publicar_pausa())
+
+
+@rotas.post("/irrigacao/retomar")
+def retomar():
+    """Encerra a pausa: o fuzzy volta a decidir na próxima coleta."""
+    repo.salvar_pausa(None)
+    return _estado_pausa(coletor.publicar_pausa())
 
 
 @rotas.get("/leituras/ultima")

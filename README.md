@@ -295,6 +295,9 @@ O firmware segue este ciclo:
 4. Monta um JSON com as leituras e a avaliação do fuzzy da mesma coleta e publica no tópico `irrigacao/esp32-01/dados`.
 5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar.
 6. A partir da terceira coleta, o Fuzzy DPV usa dois intervalos de histórico para projetar a umidade do solo um intervalo à frente. Calcula o DPV e pode iniciar um pulso na mesma coleta. Com `INTERVALO_COLETA_MIN = 1`, a primeira decisão sai após 2 minutos. Com `10`, sai após 20 minutos e a projeção volta a ser de 10 minutos. Se a estação ficar indisponível, usa a última amostra válida em memória. O acionamento automático exige uma primeira amostra válida da estação.
+7. Antes de ligar a bomba, confere dois bloqueios. Nos dois casos o fuzzy continua avaliando e publicando, mas o pulso não sai:
+   - **Pausa remota:** o app pede ao backend, que publica `{"pausa_ate": <Unix>}` (retido) em `irrigacao/esp32-01/comando`. O ESP32 assina esse tópico, guarda a pausa na flash e só volta ao fuzzy no horário indicado ou quando recebe `{"pausa_ate": 0}`. Sem relógio válido, uma pausa salva continua valendo.
+   - **Chuva:** com `BLOQUEAR_IRRIGACAO_COM_CHUVA = true` em `firmware/controle.h`, um molhamento a partir de `CHUVA_LIMIAR_PCT` (30 %, o mesmo do app) bloqueia a irrigação, e o bloqueio dura `CHUVA_ESPERA_MIN` (60 min) depois da última leitura com chuva. Use `false` para desativar.
 
 Para a parcela de 400 cm², a intensidade de 100% corresponde a 32,76 mL, a mesma lâmina de 86 L na linha de 105 m². A calibração da bomba é de 55 mL em 3 s. O Monitor Serial informa a dose, a duração do pulso (cerca de 1,79 s a 100%) e a ação executada. Os [comandos manuais](firmware/teste_bomba.md) têm prioridade sobre o fuzzy. `B<n>` substitui o pulso em andamento, e `B0` desliga a bomba até a próxima avaliação automática.
 
@@ -311,7 +314,8 @@ Exemplo de mensagem publicada:
     "centroide": 0.6256,
     "intensidade": 0.5722,
     "irrigacao": {"estado": "iniciada", "duracao_ms": 1022, "volume_estimado_ml": 18.74}
-  }
+  },
+  "controle": {"pausa_ate": 0, "bloqueio_chuva": false}
 }
 ```
 
@@ -332,10 +336,12 @@ Exemplo de mensagem publicada:
 | `fuzzy.irrigacao.estado` | Resultado da avaliação automática |
 | `fuzzy.irrigacao.duracao_ms` | Tempo programado do pulso automático (ms) |
 | `fuzzy.irrigacao.volume_estimado_ml` | Volume previsto para a duração programada, pela calibração da bomba (mL) |
+| `controle.pausa_ate` | Fim da pausa remota em vigor (Unix UTC); `0` quando o fuzzy está ativo |
+| `controle.bloqueio_chuva` | `true` enquanto a chuva bloqueia a irrigação automática |
 
 Até a primeira consulta válida, `estacao` é `null`. Nas duas primeiras coletas, `fuzzy` é `null` enquanto o histórico é formado. Depois disso, cada coleta traz a avaliação correspondente. Em uma avaliação sem dados da estação, o estado é `sem_estacao` e DPV, centroide e intensidade são `null`.
 
-Quando o estado é `iniciada`, a duração e o volume registram o pulso programado. Uma intervenção manual posterior pode alterar a duração efetiva. Os demais estados (`sem_pulso`, `ignorada`, `falha_timer` e `sem_estacao`) registram zero em duração e volume.
+Quando o estado é `iniciada`, a duração e o volume registram o pulso programado. Uma intervenção manual posterior pode alterar a duração efetiva. Os demais estados (`sem_pulso`, `ignorada`, `falha_timer`, `sem_estacao`, `pausada` e `chuva`) registram zero em duração e volume. `pausada` e `chuva` indicam que o fuzzy pediu um pulso, mas o bloqueio correspondente o impediu; a intensidade calculada continua no JSON.
 
 ### Calibração do sensor de umidade do solo
 
@@ -384,8 +390,8 @@ Usuários e permissões:
 
 | Usuário | Permissão | Usado por |
 |---|---|---|
-| `mitha-esp32` | publicar em `irrigacao/#` | ESP32 |
-| `mitha-registros` | assinar `irrigacao/#` | `registros.py` e ferramentas de teste |
+| `mitha-esp32` | publicar em `irrigacao/#` e assinar `irrigacao/esp32-01/comando` | ESP32 |
+| `mitha-registros` | assinar `irrigacao/#` e publicar em `irrigacao/+/comando` | backend, `registros.py` e ferramentas de teste |
 
 > As senhas **não** são versionadas. Peça-as a um integrante da equipe.
 

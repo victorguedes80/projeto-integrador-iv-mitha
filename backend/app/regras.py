@@ -4,9 +4,11 @@ Ficam separadas para poderem ser testadas sem PostgreSQL nem broker.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
-ACOES = {"acionar", "nao_acionar", "sem_estacao", "aguardando_historico"}
+ACOES = {"acionar", "nao_acionar", "sem_estacao", "aguardando_historico", "pausada", "chuva"}
+FORTALEZA = timezone(timedelta(hours=-3))
 CLASSES = {"nula", "baixa", "moderada", "alta", "muito_alta"}
 NOME_CLASSE = {"nula": "nula", "baixa": "baixa", "moderada": "moderada", "alta": "alta", "muito_alta": "muito alta"}
 
@@ -47,6 +49,7 @@ def interpretar_dados(msg: dict, dispositivo: str) -> dict | None:
     solo = msg.get("solo") or {}
     chuva = msg.get("chuva") or {}
     estacao = msg.get("estacao") or {}
+    controle = msg.get("controle")
     ts = _ts(solo.get("ts")) or _ts(chuva.get("ts"))
     if ts is None:
         return None
@@ -63,6 +66,9 @@ def interpretar_dados(msg: dict, dispositivo: str) -> dict | None:
         "ur": _num(estacao.get("ur")),
         "estacao_ts": _ts(estacao.get("ts")),
         "ts_reconstruido": bool(msg.get("ts_reconstruido", False)),
+        # firmware antigo não manda "controle": fica nulo (desconhecido)
+        "pausa_ate": _ts(controle.get("pausa_ate")) if isinstance(controle, dict) else None,
+        "bloqueio_chuva": bool(controle.get("bloqueio_chuva")) if isinstance(controle, dict) else None,
     }
 
 
@@ -98,6 +104,8 @@ ESTADO_PARA_ACAO = {
     "iniciada": ("acionar", True),
     "ignorada": ("acionar", False),     # bomba ocupada ou comando manual
     "falha_timer": ("acionar", False),
+    "pausada": ("pausada", False),      # o fuzzy pediu água, mas o app pausou
+    "chuva": ("chuva", False),          # o fuzzy pediu água, mas está chovendo
 }
 DOSE_MAXIMA_ML = 86.0 * (0.04 / 105.0) * 1000.0  # igual ao firmware (controle.cpp)
 MS_POR_ML = 3000 / 55                             # calibração da bomba: 55 mL em 3 s
@@ -144,6 +152,38 @@ def decisao_da_leitura(msg: dict, leitura: dict) -> dict | None:
     }
 
 
+# ---------------------------------------------------------------- pausa remota
+
+def pausa_em_vigor(pausa_ate: datetime | None, agora: datetime) -> bool:
+    return pausa_ate is not None and pausa_ate > agora
+
+
+def comando_pausa(pausa_ate: datetime | None, agora: datetime) -> str:
+    """JSON publicado (retido) em irrigacao/<disp>/comando. pausa_ate 0 = fuzzy ativo."""
+    ate = int(pausa_ate.timestamp()) if pausa_em_vigor(pausa_ate, agora) else 0
+    return json.dumps({"pausa_ate": ate})
+
+
+def pausa_confirmada(pausa_ate: datetime | None, leitura: dict | None, agora: datetime) -> bool:
+    """True quando a última leitura mostra o ESP32 no mesmo estado pedido pelo app."""
+    if leitura is None or "pausa_ate" not in leitura or leitura.get("bloqueio_chuva") is None:
+        return False  # sem leitura ou firmware sem suporte a comandos
+    reportada = leitura.get("pausa_ate")
+    if not pausa_em_vigor(pausa_ate, agora):
+        return reportada is None or reportada <= agora
+    return reportada is not None and abs((reportada - pausa_ate).total_seconds()) < 1
+
+
+def _quando(instante: datetime, agora: datetime) -> str:
+    local, hoje = instante.astimezone(FORTALEZA), agora.astimezone(FORTALEZA)
+    hora = local.strftime("%H:%M")
+    if local.date() == hoje.date():
+        return f"hoje às {hora}"
+    if local.date() == hoje.date() + timedelta(days=1):
+        return f"amanhã às {hora}"
+    return f"{local.strftime('%d/%m')} às {hora}"
+
+
 def leitura_anormal(leitura: dict) -> str | None:
     """Devolve a descrição do problema se a leitura de solo parecer defeito do sensor."""
     adc, pct = leitura.get("solo_adc"), leitura.get("solo_pct")
@@ -179,10 +219,11 @@ def calcular_status(
     agora: datetime,
     offline_apos_min: int = 3,
     intervalo_fuzzy_min: int = 10,
+    pausa_ate: datetime | None = None,
 ) -> dict:
     """Estado do card do Painel (Card/StatusSistema no Figma).
 
-    estado: em_espera | irrigando | sem_dados_clima | offline
+    estado: em_espera | irrigando | sem_dados_clima | offline | pausado | chuva
     """
     if ultima_leitura is None or agora - ultima_leitura["recebido_em"] > timedelta(minutes=offline_apos_min):
         if ultima_leitura is None:
@@ -190,6 +231,16 @@ def calcular_status(
         else:
             desc = f"Nenhuma leitura há {_minutos(agora - ultima_leitura['recebido_em'])} min · verifique energia e Wi-Fi"
         return {"estado": "offline", "titulo": "ESP32 sem sinal", "descricao": desc}
+
+    if pausa_em_vigor(pausa_ate, agora):
+        desc = f"Retoma {_quando(pausa_ate, agora)} · o fuzzy continua registrando as leituras"
+        if not pausa_confirmada(pausa_ate, ultima_leitura, agora):
+            desc += " · aguardando o ESP32 confirmar"
+        return {"estado": "pausado", "titulo": "Irrigação pausada", "descricao": desc}
+
+    if ultima_leitura.get("bloqueio_chuva"):
+        return {"estado": "chuva", "titulo": "Chuva detectada",
+                "descricao": "Irrigação automática suspensa · volta 1 h depois que a chuva parar"}
 
     if ultima_decisao is None or ultima_decisao["acao"] == "aguardando_historico":
         return {"estado": "em_espera", "titulo": "Em espera",
@@ -201,7 +252,7 @@ def calcular_status(
                 "descricao": "Open-Meteo indisponível · sem DPV, o fuzzy não aciona a bomba"}
 
     if ultima_decisao["acao"] == "acionar" and ultima_decisao.get("acionou") and idade <= timedelta(minutes=max(intervalo_fuzzy_min, 10)):
-        hora = ultima_decisao["ts"].astimezone(timezone(timedelta(hours=-3))).strftime("%H:%M")
+        hora = ultima_decisao["ts"].astimezone(FORTALEZA).strftime("%H:%M")
         return {"estado": "irrigando", "titulo": "Irrigação feita agora",
                 "descricao": f"Às {hora} · {rotulo_fuzzy(ultima_decisao)} · {formatar_dose(ultima_decisao)}"}
 

@@ -1,14 +1,41 @@
-"""Coletor MQTT: assina irrigacao/+/dados e irrigacao/+/decisao e grava no banco."""
+"""Coletor MQTT: assina irrigacao/+/dados e irrigacao/+/decisao e grava no banco.
+
+Também publica os comandos do app (pausa remota) em irrigacao/<disp>/comando.
+"""
 from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
 
 from . import alertas, config, regras, repositorio as repo
 
 log = logging.getLogger("mitha.coletor")
+
+_cliente: mqtt.Client | None = None
+
+
+def dispositivos_alvo() -> list[str]:
+    return repo.dispositivos() or [config.DISPOSITIVO_PADRAO]
+
+
+def publicar_pausa() -> bool:
+    """Publica (retido) o estado da pausa salvo no banco para cada ESP32.
+
+    Retido: o ESP32 recebe o comando ao (re)conectar, mesmo se estava offline.
+    Devolve False se o broker não aceitou agora (é reenviado ao reconectar).
+    """
+    if _cliente is None:
+        return False
+    payload = regras.comando_pausa(repo.obter_pausa(), datetime.now(timezone.utc))
+    ok = True
+    for disp in dispositivos_alvo():
+        info = _cliente.publish(f"{config.MQTT_TOPICO_BASE}/{disp}/comando", payload, qos=1, retain=True)
+        ok = ok and info.rc == mqtt.MQTT_ERR_SUCCESS
+    log.info("Comando de pausa %s: %s", "publicado" if ok else "pendente", payload)
+    return ok
 
 
 def processar(topico: str, payload: bytes) -> str:
@@ -54,6 +81,10 @@ def _ao_conectar(client, userdata, flags, reason_code, properties):
         base = config.MQTT_TOPICO_BASE
         client.subscribe([(f"{base}/+/dados", 1), (f"{base}/+/decisao", 1)])
         log.info("Conectado ao broker %s:%s", config.MQTT_HOST, config.MQTT_PORT)
+        try:
+            publicar_pausa()  # garante que o retido no broker bate com o banco
+        except Exception:  # noqa: BLE001
+            log.exception("Erro ao republicar a pausa")
     else:
         log.error("Falha ao conectar no broker: %s", reason_code)
 
@@ -67,6 +98,7 @@ def _ao_receber(client, userdata, message):
 
 
 def iniciar() -> mqtt.Client:
+    global _cliente
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=config.MQTT_CLIENT_ID, clean_session=False)
     client.username_pw_set(config.MQTT_USER, config.MQTT_PASS)
     if config.MQTT_TLS:
@@ -76,4 +108,5 @@ def iniciar() -> mqtt.Client:
     client.reconnect_delay_set(min_delay=1, max_delay=60)
     client.connect_async(config.MQTT_HOST, config.MQTT_PORT, keepalive=60)
     client.loop_start()  # roda em thread própria e reconecta sozinho
+    _cliente = client
     return client

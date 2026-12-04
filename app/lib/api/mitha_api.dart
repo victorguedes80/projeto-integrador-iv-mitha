@@ -28,6 +28,9 @@ abstract class MithaApi {
   Future<StatusSistema> status();
   Future<Leitura?> ultimaLeitura();
   Future<Dispositivo> dispositivo();
+  Future<PausaIrrigacao> pausa();
+  Future<PausaIrrigacao> pausarIrrigacao({Duration duracao = duracaoPausaPadrao});
+  Future<PausaIrrigacao> retomarIrrigacao();
   Future<Historico> historico({required String sensor, required String periodo});
   Future<ListaIrrigacoes> irrigacoes({String periodo = 'semana'});
   Future<ListaAlertas> alertas();
@@ -100,6 +103,18 @@ class HttpMithaApi implements MithaApi {
 
   @override
   Future<Dispositivo> dispositivo() async => Dispositivo.fromJson(_mapa(await _req('GET', '/dispositivo')));
+
+  @override
+  Future<PausaIrrigacao> pausa() async => PausaIrrigacao.fromJson(_mapa(await _req('GET', '/irrigacao/pausa')));
+
+  @override
+  Future<PausaIrrigacao> pausarIrrigacao({Duration duracao = duracaoPausaPadrao}) async =>
+      PausaIrrigacao.fromJson(
+          _mapa(await _req('POST', '/irrigacao/pausa', corpo: {'horas': duracao.inMinutes / 60})));
+
+  @override
+  Future<PausaIrrigacao> retomarIrrigacao() async =>
+      PausaIrrigacao.fromJson(_mapa(await _req('POST', '/irrigacao/retomar')));
 
   @override
   Future<Historico> historico({required String sensor, required String periodo}) async =>

@@ -20,6 +20,8 @@ MQTT_USER = _env("MQTT_USER", obrigatorio=True)
 MQTT_PASS = _env("MQTT_PASS", obrigatorio=True)
 MQTT_CLIENT_ID = _env("MQTT_CLIENT_ID", "mitha-backend")
 MQTT_TOPICO_BASE = _env("MQTT_TOPICO_BASE", "irrigacao")  # assina irrigacao/+/dados e irrigacao/+/decisao
+# ESP32 que recebe os comandos do app (irrigacao/<id>/comando) antes da primeira leitura chegar
+DISPOSITIVO_PADRAO = _env("DISPOSITIVO_PADRAO", "esp32-01")
 
 # Regras de alerta
 OFFLINE_APOS_MIN = int(_env("OFFLINE_APOS_MIN", "3"))

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mitha/api/demo_api.dart';
 import 'package:mitha/api/models.dart';
 import 'package:mitha/util/formatos.dart';
+import 'package:mitha/widgets/status_card.dart';
 
 void main() {
   group('formatos', () {
@@ -106,6 +107,31 @@ void main() {
       expect(d.leitura!.soloPct, 22.0);
       expect(d.grafico.length, 1);
     });
+  });
+
+  test('pausa remota', () {
+    final p = PausaIrrigacao.fromJson(
+        {'pausado': true, 'pausa_ate': '2026-12-05T01:20:00+00:00', 'confirmado': false, 'enviado': true});
+    expect(p.pausado, isTrue);
+    expect(p.pausaAte, DateTime.utc(2026, 12, 5, 1, 20));
+    expect(p.confirmado, isFalse);
+    expect(p.enviado, isTrue);
+    final ativa = PausaIrrigacao.fromJson({'pausado': false, 'pausa_ate': null, 'confirmado': true});
+    expect(ativa.pausaAte, isNull);
+    expect(ativa.enviado, isNull);
+    expect(SystemState.fromApi('pausado'), SystemState.pausado);
+    expect(SystemState.fromApi('chuva'), SystemState.chuva);
+  });
+
+  test('modo demonstração pausa e retoma', () async {
+    final api = DemoMithaApi();
+    expect((await api.pausa()).pausado, isFalse);
+    final p = await api.pausarIrrigacao();
+    expect(p.pausado, isTrue);
+    expect(p.pausaAte!.difference(DateTime.now()).inMinutes, closeTo(600, 1));
+    expect((await api.status()).estado, 'pausado');
+    expect((await api.retomarIrrigacao()).pausado, isFalse);
+    expect((await api.status()).estado, 'em_espera');
   });
 
   test('modo demonstração responde todas as telas', () async {
