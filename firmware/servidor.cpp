@@ -28,7 +28,9 @@ const char* MQTT_PASS = MQTT_PASS_S;
 
 const char* MQTT_CLIENT_ID = "esp32-irrigacao-01";
 constexpr char MQTT_TOPIC[] = "irrigacao/esp32-01/dados";
-constexpr uint16_t BUFFER_JSON = 640;
+// Comandos do app (via backend), publicados com retain: {"pausa_ate": <Unix>}, 0 retoma.
+constexpr char MQTT_TOPIC_COMANDO[] = "irrigacao/esp32-01/comando";
+constexpr uint16_t BUFFER_JSON = 768;
 constexpr uint16_t BUFFER_MQTT = BUFFER_JSON + MQTT_MAX_HEADER_SIZE + 2 + sizeof(MQTT_TOPIC) - 1;
 
 WiFiClientSecure mqttWifi;
@@ -152,12 +154,37 @@ void verificarMQTT() {
 
   if (mqtt.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASS)) {
     Serial.println("MQTT conectado");
+    // O broker entrega logo o ultimo comando retido (pausa em vigor ou nao).
+    if (!mqtt.subscribe(MQTT_TOPIC_COMANDO, 1)) {
+      Serial.println("Falha ao assinar o topico de comandos");
+    }
   } else {
     Serial.printf(
       "Falha MQTT, estado: %d\n",
       mqtt.state()
     );
   }
+}
+
+// Chamado dentro de mqtt.loop(), na tarefa do loop.
+void aoReceberMQTT(char* topico, uint8_t* payload, unsigned int tamanho) {
+  if (strcmp(topico, MQTT_TOPIC_COMANDO) != 0) {
+    return;
+  }
+  if (tamanho == 0) {
+    return;  // retido apagado no broker
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, payload, tamanho)) {
+    Serial.println("Comando MQTT invalido (JSON)");
+    return;
+  }
+  JsonVariant pausa = doc["pausa_ate"];
+  if (!pausa.is<uint32_t>()) {
+    Serial.println("Comando MQTT sem pausa_ate valido");
+    return;
+  }
+  definirPausa(pausa.as<uint32_t>());
 }
 
 const char* nomeEstadoIrrigacao(EstadoIrrigacao estado) {
@@ -168,6 +195,8 @@ const char* nomeEstadoIrrigacao(EstadoIrrigacao estado) {
     case EstadoIrrigacao::Iniciada: return "iniciada";
     case EstadoIrrigacao::Ignorada: return "ignorada";
     case EstadoIrrigacao::FalhaTimer: return "falha_timer";
+    case EstadoIrrigacao::Pausada: return "pausada";
+    case EstadoIrrigacao::Chuva: return "chuva";
   }
   return "desconhecido";
 }
@@ -261,6 +290,10 @@ bool publicarMQTT(Registro& r) {
 
   adicionarFuzzy(doc, r.fuzzy);
 
+  // Bloqueios em vigor na coleta (o backend confirma a pausa pedida pelo app)
+  doc["controle"]["pausa_ate"] = r.fuzzy.pausaAte;
+  doc["controle"]["bloqueio_chuva"] = r.fuzzy.bloqueioChuva;
+
   // Indica que o horario foi calculado depois
   // (leitura feita sem NTP)
   if (reconstruido) {
@@ -307,6 +340,7 @@ void iniciarServidor() {
   mqttWifi.setInsecure();          // prototipo: nao valida o certificado
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setBufferSize(BUFFER_MQTT);
+  mqtt.setCallback(aoReceberMQTT);
   mqtt.setSocketTimeout(10);       // TLS precisa de mais tempo
 
   // Wi-Fi

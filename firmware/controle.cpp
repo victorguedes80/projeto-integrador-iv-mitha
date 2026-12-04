@@ -1,12 +1,14 @@
 #include "controle.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <driver/gpio.h>
 #include <esp_timer.h>
 #include <freertos/semphr.h>
 #include <algorithm>
 #include <cmath>
 #include "controlador_fuzzy.h"
+#include "relogio.h"
 #include "servidor.h"
 
 namespace {
@@ -78,6 +80,37 @@ ResultadoPulso acionarBomba(unsigned long duracaoMs, bool automatico, int64_t in
   return resultado;
 }
 
+// ---------------------------------------------------------------- bloqueios
+// Pausa remota: instante Unix ate quando o fuzzy nao aciona a bomba (0 = sem pausa).
+// Lida e escrita so na tarefa do loop (callback MQTT e coletas).
+uint32_t pausaAteUnix = 0;
+Preferences preferencias;
+
+// Ultima leitura com chuva, em millis().
+bool houveChuva = false;
+uint32_t ultimaChuvaMs = 0;
+constexpr uint32_t CHUVA_ESPERA_MS = CHUVA_ESPERA_MIN * 60UL * 1000;
+
+bool pausaEmVigor() {
+  if (pausaAteUnix == 0) {
+    return false;
+  }
+  const uint32_t agora = obterUnix();
+  // Sem relogio valido nao da para saber se a pausa venceu: continua pausado.
+  return agora == 0 || agora < pausaAteUnix;
+}
+
+bool atualizarBloqueioChuva(uint32_t ms, float chuvaPct) {
+  if (!BLOQUEAR_IRRIGACAO_COM_CHUVA) {
+    return false;
+  }
+  if (chuvaPct >= CHUVA_LIMIAR_PCT) {
+    houveChuva = true;
+    ultimaChuvaMs = ms;
+  }
+  return houveChuva && ms - ultimaChuvaMs < CHUVA_ESPERA_MS;
+}
+
 constexpr uint32_t JANELA_MS = JANELA_TENDENCIA_MIN * 60UL * 1000;
 constexpr double VOLUME_CALIBRACAO_ML = 55.0;
 constexpr unsigned long PULSO_CALIBRACAO_MS = 3000;
@@ -119,7 +152,7 @@ bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
   return false;
 }
 
-AvaliacaoFuzzy aplicarIrrigacaoFuzzy(float umidade, float tendencia) {
+AvaliacaoFuzzy aplicarIrrigacaoFuzzy(float umidade, float tendencia, bool pausada, bool chuva) {
   const int64_t inicioAvaliacaoUs = esp_timer_get_time();
   const double projetada = umidade + static_cast<double>(tendencia) * INTERVALO_COLETA_MIN;
   AvaliacaoFuzzy avaliacao;
@@ -143,7 +176,13 @@ AvaliacaoFuzzy aplicarIrrigacaoFuzzy(float umidade, float tendencia) {
   avaliacao.intensidade = decisao.intensidade;
   avaliacao.estado = EstadoIrrigacao::SemPulso;
   const char* acao = "Sem pulso automatico";
-  if (duracaoMs > 0) {
+  if (duracaoMs > 0 && pausada) {
+    avaliacao.estado = EstadoIrrigacao::Pausada;
+    acao = "Pulso bloqueado (irrigacao pausada pelo app)";
+  } else if (duracaoMs > 0 && chuva) {
+    avaliacao.estado = EstadoIrrigacao::Chuva;
+    acao = "Pulso bloqueado (chuva detectada)";
+  } else if (duracaoMs > 0) {
     const ResultadoPulso resultado = acionarBomba(duracaoMs, true, inicioAvaliacaoUs);
     if (resultado == ResultadoPulso::Ligado) {
       avaliacao.estado = EstadoIrrigacao::Iniciada;
@@ -198,6 +237,25 @@ void verificarBomba() {
   }
 }
 
+void definirPausa(uint32_t ateUnix) {
+  if (ateUnix == pausaAteUnix) {
+    return;  // o broker reenvia o comando retido a cada conexao
+  }
+  const bool estavaPausada = pausaEmVigor();
+  pausaAteUnix = ateUnix;
+  preferencias.putUInt("pausa_ate", pausaAteUnix);
+
+  if (pausaEmVigor()) {
+    Serial.printf("Irrigacao automatica PAUSADA ate %lu (Unix)\n", static_cast<unsigned long>(pausaAteUnix));
+    if (!estavaPausada) {
+      // Interrompe um pulso automatico em andamento.
+      acionarBomba(0, false, 0);
+    }
+  } else {
+    Serial.println("Irrigacao automatica RETOMADA (fuzzy)");
+  }
+}
+
 void iniciarControle() {
   // Carrega o nivel desligado antes de habilitar a saida.
   gpio_set_level(static_cast<gpio_num_t>(BOMBA_PIN), BOMBA_ATIVA_EM_HIGH ? 0 : 1);
@@ -209,15 +267,26 @@ void iniciarControle() {
     config.name = "bomba";
     esp_timer_create(&config, &timerBomba);
   }
+
+  // A pausa sobrevive a reinicios; o comando retido no broker a confirma depois.
+  preferencias.begin("mitha", false);
+  pausaAteUnix = preferencias.getUInt("pausa_ate", 0);
+  if (pausaAteUnix != 0) {
+    Serial.printf("Pausa remota salva: ate %lu (Unix)\n", static_cast<unsigned long>(pausaAteUnix));
+  }
 }
 
-AvaliacaoFuzzy avaliarIrrigacao(uint32_t ms, float umidade) {
+AvaliacaoFuzzy avaliarIrrigacao(uint32_t ms, float umidade, float chuvaPct) {
   const AmostraSolo atual{ms, umidade};
+  const bool pausada = pausaEmVigor();
+  const bool chuva = atualizarBloqueioChuva(ms, chuvaPct);
   AvaliacaoFuzzy avaliacao;
   float tendencia;
   if (calcularTendencia(atual, tendencia)) {
-    avaliacao = aplicarIrrigacaoFuzzy(umidade, tendencia);
+    avaliacao = aplicarIrrigacaoFuzzy(umidade, tendencia, pausada, chuva);
   }
+  avaliacao.pausaAte = pausada ? pausaAteUnix : 0;
+  avaliacao.bloqueioChuva = chuva;
 
   historico[proximaAmostra] = atual;
   proximaAmostra = (proximaAmostra + 1) % TOTAL_AMOSTRAS;

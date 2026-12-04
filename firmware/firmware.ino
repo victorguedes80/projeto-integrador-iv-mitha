@@ -83,7 +83,7 @@ void coletarLeituras(uint32_t ms) {
   LeituraSensor solo;
   LeituraSensor chuva;
   lerSensores(solo, chuva);
-  const AvaliacaoFuzzy fuzzy = avaliarIrrigacao(ms, solo.percentual);
+  const AvaliacaoFuzzy fuzzy = avaliarIrrigacao(ms, solo.percentual, chuva.percentual);
   enfileirar(ms, solo, chuva, fuzzy);
 }
 }  // namespace

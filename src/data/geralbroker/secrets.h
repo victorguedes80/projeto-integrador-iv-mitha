@@ -11,8 +11,8 @@
 // ============================================================
 
 // Wi-Fi (rede 2,4 GHz)
-#define WIFI_SSID   "alunos-01"
-#define WIFI_PASS   ""
+#define WIFI_SSID   "M_V"
+#define WIFI_PASS   "526167977"
 
 // Broker MQTT (HiveMQ na Azure, TLS na porta 8883)
 #define MQTT_HOST_S "mitha-broker.chilecentral.cloudapp.azure.com"
