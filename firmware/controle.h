@@ -7,8 +7,7 @@ constexpr uint32_t INTERVALO_COLETA_MIN = 1;
 constexpr uint32_t INTERVALO_COLETA_MS = INTERVALO_COLETA_MIN * 60UL * 1000;
 constexpr uint32_t JANELA_TENDENCIA_MIN = 2 * INTERVALO_COLETA_MIN;
 
-// Bloqueio por chuva: com o sensor de chuva molhado, o fuzzy continua
-// avaliando, mas nao liga a bomba. Use false para desativar.
+// Bloqueio por chuva para os dois controladores automaticos.
 constexpr bool BLOQUEAR_IRRIGACAO_COM_CHUVA = true;
 // Molhamento (0-100 %) a partir do qual conta como chuva (o app usa o mesmo valor).
 constexpr float CHUVA_LIMIAR_PCT = 30.0f;
@@ -20,15 +19,16 @@ void ligarBomba(unsigned long duracaoMs);
 void verificarBomba();
 
 // Pausa remota (comando do app pelo MQTT): sem irrigacao automatica
-// ate o instante Unix informado. 0 retoma o fuzzy. Fica salva na flash.
+// ate o instante Unix informado. 0 retoma o controle. Fica salva na flash.
 void definirPausa(uint32_t ateUnix);
 
 enum class EstadoIrrigacao : uint8_t {
-  NaoAvaliada, SemEstacao, SemPulso, Iniciada, Ignorada, FalhaTimer, Pausada, Chuva
+  NaoAvaliada, SemPulso, Iniciada, Ignorada, FalhaTimer, Pausada, Chuva
 };
 
 struct AvaliacaoFuzzy {
   EstadoIrrigacao estado = EstadoIrrigacao::NaoAvaliada;
+  bool baseline = false;
   float umidadeProjetada = 0;
   float dpvKpa = 0;
   float centroide = 0;
