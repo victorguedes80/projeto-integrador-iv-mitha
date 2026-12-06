@@ -107,7 +107,7 @@ ESTADO_PARA_ACAO = {
     "pausada": ("pausada", False),      # o fuzzy pediu água, mas o app pausou
     "chuva": ("chuva", False),          # o fuzzy pediu água, mas está chovendo
 }
-DOSE_MAXIMA_ML = 86.0 * (0.04 / 105.0) * 1000.0  # igual ao firmware (controle.cpp)
+DOSE_MAXIMA_ML = 86.0 * (0.04 / 105.0) * 1000.0  # Dose de referência do backend.
 MS_POR_ML = 3000 / 55                             # calibração da bomba: 55 mL em 3 s
 
 

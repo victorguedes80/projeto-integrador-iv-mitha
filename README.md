@@ -288,7 +288,7 @@ Abra `firmware/firmware.ino` na IDE do Arduino. O sketch de teste da bomba conti
 O firmware segue este ciclo:
 
 1. Conecta ao Wi-Fi (rede de 2,4 GHz) e sincroniza o relógio via NTP.
-2. Consulta a API **Open-Meteo** para obter a temperatura e a umidade relativa do ar em Fortaleza. Repete a consulta a cada **15 minutos**, com até 3 tentativas.
+2. Consulta a API **Open-Meteo** para obter a temperatura e a umidade relativa do ar em Fortaleza. Repete a consulta a cada **10 minutos**, com até 3 tentativas.
 3. Lê os sensores locais no intervalo definido por `INTERVALO_COLETA_MIN` em `firmware/controle.h` (**1 minuto** para teste):
    - **umidade do solo**: pinos AO 36 e DO 27;
    - **chuva/molhamento**: pinos AO 39 e DO 26.
@@ -299,7 +299,7 @@ O firmware segue este ciclo:
    - **Pausa remota:** o app pede ao backend, que publica `{"pausa_ate": <Unix>}` (retido) em `irrigacao/esp32-01/comando`. O ESP32 assina esse tópico, guarda a pausa na flash e só volta ao fuzzy no horário indicado ou quando recebe `{"pausa_ate": 0}`. Sem relógio válido, uma pausa salva continua valendo.
    - **Chuva:** com `BLOQUEAR_IRRIGACAO_COM_CHUVA = true` em `firmware/controle.h`, um molhamento a partir de `CHUVA_LIMIAR_PCT` (30 %, o mesmo do app) bloqueia a irrigação, e o bloqueio dura `CHUVA_ESPERA_MIN` (60 min) depois da última leitura com chuva. Use `false` para desativar.
 
-Para a parcela de 400 cm², a intensidade de 100% corresponde a 32,76 mL, a mesma lâmina de 86 L na linha de 105 m². A calibração da bomba é de 55 mL em 3 s. O Monitor Serial informa a dose, a duração do pulso (cerca de 1,79 s a 100%) e a ação executada. Os [comandos manuais](firmware/teste_bomba.md) têm prioridade sobre o fuzzy. `B<n>` substitui o pulso em andamento, e `B0` desliga a bomba até a próxima avaliação automática.
+Para a parcela de 150 cm², a intensidade de 100% corresponde a 12,29 mL, a mesma lâmina de 86 L na linha de 105 m². A calibração da bomba é de 55 mL em 3 s. O Monitor Serial informa a dose, a duração do pulso (cerca de 0,67 s a 100%) e a ação executada. Os [comandos manuais](firmware/teste_bomba.md) têm prioridade sobre o fuzzy. `B<n>` substitui o pulso em andamento, e `B0` desliga a bomba até a próxima avaliação automática.
 
 Exemplo de mensagem publicada:
 

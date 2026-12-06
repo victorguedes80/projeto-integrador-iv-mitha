@@ -6,7 +6,7 @@
 
 namespace {
 const unsigned long ESTACAO_AMOSTRAGEM =
-  15UL * 60 * 1000;      // 15 minutos
+  10UL * 60 * 1000;      // 10 minutos
 
 const unsigned long RETRY =
   10UL * 1000;           // 10 segundos

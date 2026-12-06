@@ -114,8 +114,9 @@ bool atualizarBloqueioChuva(uint32_t ms, float chuvaPct) {
 constexpr uint32_t JANELA_MS = JANELA_TENDENCIA_MIN * 60UL * 1000;
 constexpr double VOLUME_CALIBRACAO_ML = 55.0;
 constexpr unsigned long PULSO_CALIBRACAO_MS = 3000;
-// 86 L na linha de 105 m², na mesma lâmina para a parcela de 400 cm² (0,04 m²).
-constexpr double DOSE_MAXIMA_ML = 86.0 * (0.04 / 105.0) * 1000.0;
+// Converte uma dose em litros na linha de 105 m² para mL na parcela de 150 cm².
+constexpr double ML_PARCELA_POR_L_LINHA = (0.015 / 105.0) * 1000.0;
+constexpr double DOSE_MAXIMA_ML = 86.0 * ML_PARCELA_POR_L_LINHA;
 constexpr double MS_POR_ML = PULSO_CALIBRACAO_MS / VOLUME_CALIBRACAO_ML;
 static_assert(DOSE_MAXIMA_ML * MS_POR_ML <= BOMBA_MAX_MS,
               "A dose maxima deve caber no limite de tempo da bomba");
