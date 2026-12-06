@@ -11,6 +11,8 @@ const unsigned long ESTACAO_AMOSTRAGEM =
 const unsigned long RETRY =
   10UL * 1000;           // 10 segundos
 
+constexpr unsigned long ESPERA_INICIAL_METEO_MS = 20000;
+unsigned long inicioEsperaMeteo = 0;
 unsigned long ultimaLeitura = 0;
 unsigned long ultimaConsulta = 0;
 unsigned long ultimaTentativa = 0;
@@ -111,12 +113,8 @@ void setup() {
                 static_cast<unsigned long>(INTERVALO_COLETA_MIN),
                 static_cast<unsigned long>(JANELA_TENDENCIA_MIN));
 
-  // Inicia a consulta meteorologica
-  // imediatamente no primeiro loop
-  tentativas = 0;
-  pendente = true;
-
-  ultimaTentativa = millis() - RETRY;
+  inicioEsperaMeteo = millis();
+  ultimaTentativa = inicioEsperaMeteo - RETRY;
 }
 
 void loop() {
@@ -132,14 +130,22 @@ void loop() {
   atualizarServidor();
 
   unsigned long agora = millis();
+  if (!inicializado && (!pendente || agora - inicioEsperaMeteo >= ESPERA_INICIAL_METEO_MS)) {
+    inicializado = true;
+    ultimaLeitura = agora;
+    coletarLeituras(agora);
+  }
 
   // --------------------------------
   // CONSULTA METEOROLOGICA
   // --------------------------------
 
-  if (pendente &&
+  if (pendente && wifiConectado() &&
       agora - ultimaTentativa >= RETRY) {
 
+    if (tentativas == 0) {
+      ultimaConsulta = agora;
+    }
     ultimaTentativa = agora;
     tentativas++;
 
@@ -152,22 +158,9 @@ void loop() {
 
     if (sucesso || tentativas >= 3) {
       pendente = false;
-
-      // Primeira sequencia:
-      // API primeiro, sensores depois
-      if (!inicializado) {
-        inicializado = true;
-
-        unsigned long inicioColetas = millis();
-        coletarLeituras(inicioColetas);
-        ultimaLeitura = inicioColetas;
-        ultimaConsulta = inicioColetas;
-      }
     }
   }
 
-  // Aguarda a primeira consulta
-  // ser concluida ou esgotar tentativas
   if (!inicializado) {
     return;
   }
@@ -184,14 +177,12 @@ void loop() {
   }
 
   // --------------------------------
-  // OPEN-METEO - 15 MINUTOS
+  // OPEN-METEO
   // --------------------------------
 
   if (!pendente &&
       agora - ultimaConsulta >=
       ESTACAO_AMOSTRAGEM) {
-
-    ultimaConsulta = agora;
 
     tentativas = 0;
     pendente = true;

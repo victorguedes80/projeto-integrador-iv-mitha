@@ -6,6 +6,7 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <esp_eap_client.h>
@@ -38,11 +39,30 @@ PubSubClient mqtt(mqttWifi);
 
 const unsigned long MQTT_RETRY = 5UL * 1000;
 constexpr int COLETAS_POR_RECONEXAO_WIFI = 4;
+constexpr int TENTATIVAS_POR_REDE = 3;
+constexpr unsigned long TIMEOUT_WIFI_MS = 15000;
+
+enum class RedeWifi { Nenhuma, Eduroam, Reserva };
 
 unsigned long ultimaTentativaMQTT = 0;
 bool primeiraTentativaMQTT = true;
-bool wifiConfigurado = false;
+bool interfaceWifiIniciada = false;
+bool wifiEstavaConectado = false;
 int coletasSemWifi = 0;
+RedeWifi redeEmTentativa = RedeWifi::Nenhuma;
+RedeWifi redeConfigurada = RedeWifi::Nenhuma;
+int tentativasWifi = 0;
+unsigned long inicioTentativaWifi = 0;
+bool tentativaWifiEmAndamento = false;
+std::atomic<bool> tentativaWifiFalhou{false};
+
+#if defined(EDUROAM_IDENTITY) && defined(EDUROAM_PASSWORD)
+constexpr char IDENTIDADE_EDUROAM[] = EDUROAM_IDENTITY;
+constexpr char SENHA_EDUROAM[] = EDUROAM_PASSWORD;
+constexpr bool TEM_EDUROAM = IDENTIDADE_EDUROAM[0] != '\0' && SENHA_EDUROAM[0] != '\0';
+#else
+constexpr bool TEM_EDUROAM = false;
+#endif
 
 const char* url =
   "https://api.open-meteo.com/v1/forecast"
@@ -87,11 +107,9 @@ int filaTamanho = 0;
 
 bool configurarEduroam() {
 #if defined(EDUROAM_IDENTITY) && defined(EDUROAM_PASSWORD)
-  static constexpr char identidade[] = EDUROAM_IDENTITY;
-  static constexpr char senha[] = EDUROAM_PASSWORD;
-  if (identidade[0] != '\0' && senha[0] != '\0') {
-    const auto* identidadeEap = reinterpret_cast<const uint8_t*>(identidade);
-    const auto* senhaEap = reinterpret_cast<const uint8_t*>(senha);
+  if (TEM_EDUROAM) {
+    const auto* identidadeEap = reinterpret_cast<const uint8_t*>(IDENTIDADE_EDUROAM);
+    const auto* senhaEap = reinterpret_cast<const uint8_t*>(SENHA_EDUROAM);
     wifi_config_t config{};
     memcpy(config.sta.ssid, SSID_EDUROAM, sizeof(SSID_EDUROAM));
     config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
@@ -112,28 +130,21 @@ bool configurarEduroam() {
         !verificar("carregar o certificado CA", esp_eap_client_set_ca_cert(
           reinterpret_cast<const uint8_t*>(CA_EDUROAM_PEM), sizeof(CA_EDUROAM_PEM))) ||
         !verificar("configurar o dominio", esp_eap_client_set_domain_name(DOMINIO_EDUROAM)) ||
-        !verificar("configurar a identidade EAP", esp_eap_client_set_identity(identidadeEap, sizeof(identidade) - 1)) ||
-        !verificar("configurar o usuario", esp_eap_client_set_username(identidadeEap, sizeof(identidade) - 1)) ||
-        !verificar("configurar a senha", esp_eap_client_set_password(senhaEap, sizeof(senha) - 1)) ||
+        !verificar("configurar a identidade EAP", esp_eap_client_set_identity(identidadeEap, sizeof(IDENTIDADE_EDUROAM) - 1)) ||
+        !verificar("configurar o usuario", esp_eap_client_set_username(identidadeEap, sizeof(IDENTIDADE_EDUROAM) - 1)) ||
+        !verificar("configurar a senha", esp_eap_client_set_password(senhaEap, sizeof(SENHA_EDUROAM) - 1)) ||
         !verificar("ativar WPA2-Enterprise", esp_wifi_sta_enterprise_enable())) {
       return false;
     }
-
-    WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
-      const auto motivo = static_cast<wifi_err_reason_t>(info.wifi_sta_disconnected.reason);
-      Serial.printf("\nEduroam: Wi-Fi desconectado (%u, %s)\n",
-                    static_cast<unsigned>(motivo), WiFi.disconnectReasonName(motivo));
-    }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
     return true;
   }
 #endif
 
-  Serial.println("Preencha EDUROAM_IDENTITY e EDUROAM_PASSWORD em secrets.h");
   return false;
 }
 
-bool configurarWifi() {
+bool iniciarInterfaceWifi() {
   if (!WiFi.STA.begin()) {
     Serial.println("Falha ao iniciar Wi-Fi");
     return false;
@@ -146,25 +157,104 @@ bool configurarWifi() {
     return false;
   }
 #endif
-  if (strcmp(WIFI_SSID, SSID_EDUROAM) == 0) {
-    return configurarEduroam();
-  }
-  return WiFi.STA.connect(WIFI_SSID, WIFI_PASS, 0, nullptr, false);
-}
-
-bool tentarConectarWifi() {
-  if (!wifiConfigurado) {
-    wifiConfigurado = configurarWifi();
-  }
-  if (!wifiConfigurado || !WiFi.STA.reconnect()) {
-    Serial.println("Falha ao solicitar conexao Wi-Fi");
-    return false;
-  }
   return true;
 }
 
+bool temRedeReserva() {
+  return WIFI_SSID[0] != '\0' && strcmp(WIFI_SSID, SSID_EDUROAM) != 0;
+}
+
+void iniciarCicloWifi() {
+  coletasSemWifi = 0;
+  tentativasWifi = 0;
+  tentativaWifiEmAndamento = false;
+  redeEmTentativa = TEM_EDUROAM ? RedeWifi::Eduroam
+                               : (temRedeReserva() ? RedeWifi::Reserva : RedeWifi::Nenhuma);
+  if (redeEmTentativa == RedeWifi::Nenhuma) {
+    Serial.println("Nenhuma rede Wi-Fi configurada em secrets.h");
+  }
+}
+
+bool prepararRedeWifi(RedeWifi rede) {
+  if (redeConfigurada == rede) {
+    return true;
+  }
+  redeConfigurada = RedeWifi::Nenhuma;
+  if (rede == RedeWifi::Eduroam) {
+    if (!configurarEduroam()) {
+      return false;
+    }
+  } else {
+    const esp_err_t erro = esp_wifi_sta_enterprise_disable();
+    if (erro != ESP_OK) {
+      Serial.printf("Falha ao desativar WPA2-Enterprise (%s)\n", esp_err_to_name(erro));
+      return false;
+    }
+    if (!WiFi.STA.connect(WIFI_SSID, WIFI_PASS, 0, nullptr, false)) {
+      return false;
+    }
+  }
+  redeConfigurada = rede;
+  return true;
+}
+
+void avancarCicloWifi() {
+  if (tentativaWifiEmAndamento) {
+    if (!tentativaWifiFalhou.load() && millis() - inicioTentativaWifi < TIMEOUT_WIFI_MS) {
+      return;
+    }
+    WiFi.STA.disconnect();
+    tentativaWifiEmAndamento = false;
+    return;
+  }
+
+  if (tentativasWifi >= TENTATIVAS_POR_REDE) {
+    if (redeEmTentativa == RedeWifi::Eduroam && temRedeReserva()) {
+      redeEmTentativa = RedeWifi::Reserva;
+      tentativasWifi = 0;
+    } else {
+      redeEmTentativa = RedeWifi::Nenhuma;
+      coletasSemWifi = 0;
+      Serial.println("Ciclo Wi-Fi esgotado; aguardando quatro novas coletas");
+      return;
+    }
+  }
+
+  ++tentativasWifi;
+  const char* rede = redeEmTentativa == RedeWifi::Eduroam ? SSID_EDUROAM : WIFI_SSID;
+  Serial.printf("Wi-Fi %s: tentativa %d/%d\n", rede, tentativasWifi, TENTATIVAS_POR_REDE);
+  if (!interfaceWifiIniciada) {
+    interfaceWifiIniciada = iniciarInterfaceWifi();
+  }
+  tentativaWifiFalhou.store(false);
+  if (!interfaceWifiIniciada || !prepararRedeWifi(redeEmTentativa) || !WiFi.STA.connect()) {
+    Serial.println("Falha ao solicitar conexao Wi-Fi");
+    return;
+  }
+  inicioTentativaWifi = millis();
+  tentativaWifiEmAndamento = true;
+}
+
+void registrarEventoWifi() {
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
+    const auto motivo = static_cast<wifi_err_reason_t>(info.wifi_sta_disconnected.reason);
+    if (motivo == WIFI_REASON_ASSOC_LEAVE) {
+      return;
+    }
+    Serial.printf("Wi-Fi desconectado (%u, %s)\n",
+                  static_cast<unsigned>(motivo), WiFi.disconnectReasonName(motivo));
+    // O Arduino-ESP32 4.0.0 repete a primeira falha internamente.
+    static bool primeiraFalha = true;
+    if (primeiraFalha) {
+      primeiraFalha = false;
+      return;
+    }
+    tentativaWifiFalhou.store(true);
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+}
+
 void verificarMQTT() {
-  if (WiFi.status() != WL_CONNECTED) {
+  if (!wifiConectado()) {
     return;
   }
 
@@ -377,63 +467,46 @@ void iniciarServidor() {
   mqtt.setCallback(aoReceberMQTT);
   mqtt.setSocketTimeout(10);       // TLS precisa de mais tempo
 
-  if (!tentarConectarWifi()) {
-    return;
-  }
+  registrarEventoWifi();
+  iniciarCicloWifi();
+}
 
-  Serial.print("Conectando Wi-Fi");
-
-  unsigned long inicio = millis();
-
-  while (
-    WiFi.status() != WL_CONNECTED &&
-    millis() - inicio < 15000
-  ) {
-    delay(500);
-    Serial.print(".");
-  }
-
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("\nWi-Fi conectado");
-
-    iniciarNTP();
-
-    struct tm horario;
-
-    if (getLocalTime(&horario, 10000)) {
-      Serial.println(
-        &horario,
-        "Horario: %Y-%m-%d %H:%M:%S"
-      );
-    } else {
-      Serial.println("Falha ao sincronizar NTP");
-    }
-
-    // Primeira tentativa MQTT
-    verificarMQTT();
-
-  } else {
-    Serial.println("\nFalha na conexao Wi-Fi");
-  }
+bool wifiConectado() {
+  return WiFi.status() == WL_CONNECTED && WiFi.STA.hasIP();
 }
 
 void atualizarServidor() {
-  if (WiFi.status() != WL_CONNECTED) {
-    if (coletasSemWifi >= COLETAS_POR_RECONEXAO_WIFI) {
-      coletasSemWifi = 0;
-      Serial.printf("Tentando reconectar Wi-Fi apos %d coletas offline\n", COLETAS_POR_RECONEXAO_WIFI);
-      tentarConectarWifi();
+  if (wifiConectado()) {
+    if (!wifiEstavaConectado) {
+      Serial.printf("Wi-Fi conectado: %s\n", WiFi.SSID().c_str());
+      wifiEstavaConectado = true;
+      redeEmTentativa = RedeWifi::Nenhuma;
+      tentativaWifiEmAndamento = false;
     }
+    coletasSemWifi = 0;
+    iniciarNTP();
+    verificarMQTT();
     return;
   }
 
-  coletasSemWifi = 0;
-  iniciarNTP();
-  verificarMQTT();
+  if (wifiEstavaConectado) {
+    wifiEstavaConectado = false;
+    mqttWifi.stop();
+    primeiraTentativaMQTT = true;
+    // Uma perda de IP também conta como queda, mesmo se o rádio ainda estiver associado.
+    WiFi.STA.disconnect();
+  }
+  if (redeEmTentativa == RedeWifi::Nenhuma && coletasSemWifi >= COLETAS_POR_RECONEXAO_WIFI) {
+    Serial.printf("Tentando reconectar Wi-Fi apos %d coletas offline\n", COLETAS_POR_RECONEXAO_WIFI);
+    iniciarCicloWifi();
+  }
+  if (redeEmTentativa != RedeWifi::Nenhuma) {
+    avancarCicloWifi();
+  }
 }
 
 bool consultarMeteo() {
-  if (WiFi.status() != WL_CONNECTED) {
+  if (!wifiConectado()) {
     Serial.println("Wi-Fi desconectado");
     return false;
   }
@@ -580,7 +653,7 @@ void enfileirar(uint32_t ms, const LeituraSensor& solo, const LeituraSensor& chu
   fila[fim].fuzzy = fuzzy;
 
   filaTamanho++;
-  if (WiFi.status() != WL_CONNECTED) {
+  if (!wifiConectado()) {
     ++coletasSemWifi;
   }
 
@@ -595,6 +668,10 @@ void enfileirar(uint32_t ms, const LeituraSensor& solo, const LeituraSensor& chu
 // Para no primeiro erro e tenta de novo no proximo loop.
 
 void enviarFila() {
+  if (!wifiConectado()) {
+    return;
+  }
+
   int enviados = 0;
 
   while (filaTamanho > 0 &&

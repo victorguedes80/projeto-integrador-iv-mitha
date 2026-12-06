@@ -10,11 +10,11 @@
 //   3. O secrets.h está no .gitignore e NÃO vai para o GitHub.
 // ============================================================
 
-// Wi-Fi (rede 2,4 GHz)
+// Rede Wi-Fi reserva (2,4 GHz). Deixe WIFI_SSID vazio para usar apenas eduroam.
 #define WIFI_SSID   "NOME_DA_REDE"
 #define WIFI_PASS   "SENHA_DA_REDE"
 
-// Eduroam da UFC: use WIFI_SSID "eduroam" e preencha estas credenciais.
+// Eduroam da UFC, prioritária quando as duas credenciais estão preenchidas.
 #define EDUROAM_IDENTITY ""
 #define EDUROAM_PASSWORD ""
 

@@ -287,13 +287,13 @@ Abra `firmware/firmware.ino` na IDE do Arduino. O sketch de teste da bomba conti
 
 O firmware segue este ciclo:
 
-1. Conecta ao Wi-Fi (rede de 2,4 GHz) e sincroniza o relógio via NTP.
-2. Consulta a API **Open-Meteo** para obter a temperatura e a umidade relativa do ar em Fortaleza. Repete a consulta a cada **10 minutos**, com até 3 tentativas.
+1. Tenta conectar ao Wi-Fi em 2,4 GHz, começando pela eduroam quando configurada, e sincroniza o relógio via NTP após obter IP.
+2. Consulta a API **Open-Meteo** para obter a temperatura e a umidade relativa do ar em Fortaleza. Repete a consulta a cada **10 minutos**, com até 3 tentativas enquanto houver Wi-Fi. Na partida, os sensores começam a coletar ao concluir a primeira sequência de consulta ou após 20 segundos de espera no loop.
 3. Lê os sensores locais no intervalo definido por `INTERVALO_COLETA_MIN` em `firmware/controle.h` (**1 minuto**):
    - **umidade do solo**: pinos AO 36 e DO 27;
    - **chuva/molhamento**: pinos AO 39 e DO 26.
 4. Monta um JSON com as leituras e a avaliação do controlador da mesma coleta e publica no tópico `irrigacao/esp32-01/dados`.
-5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar e houver horário válido. Sem Wi-Fi, tenta reconectar a cada quatro novas coletas. Com o período de 1 minuto, as tentativas ficam espaçadas em cerca de 4 minutos.
+5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar e houver horário válido. Sem Wi-Fi, inicia um novo ciclo de conexão após quatro coletas offline. Cada ciclo tenta até três vezes por rede, com prioridade para a eduroam.
 6. A partir da terceira coleta, o Fuzzy DPV usa dois intervalos de histórico para projetar a umidade do solo um intervalo à frente. Calcula o DPV e pode iniciar um pulso na mesma coleta. Com `INTERVALO_COLETA_MIN = 1`, a primeira decisão sai após 2 minutos de histórico e a projeção é de 1 minuto. Se a estação ficar indisponível, usa a última amostra válida em memória. Até obter a primeira amostra meteorológica válida, o firmware segue coletando sem iniciar pulsos automáticos. O fallback Baseline está desativado em `firmware/controle.cpp`.
 7. Antes de ligar a bomba, confere dois bloqueios. Os dois bloqueios valem para o Fuzzy DPV e para o Baseline:
    - **Pausa remota:** o app pede ao backend, que publica `{"pausa_ate": <Unix>}` (retido) em `irrigacao/esp32-01/comando`. O ESP32 assina esse tópico, guarda a pausa na flash e só retoma a irrigação automática no horário indicado ou quando recebe `{"pausa_ate": 0}`. Sem relógio válido, uma pausa salva continua valendo.
@@ -404,12 +404,12 @@ Usuários e permissões:
 
    | Constante | Conteúdo |
    |---|---|
-   | `WIFI_SSID` / `WIFI_PASS` | Nome e senha da rede Wi-Fi (2,4 GHz) |
+   | `WIFI_SSID` / `WIFI_PASS` | Nome e senha da rede reserva (2,4 GHz) |
    | `EDUROAM_IDENTITY` / `EDUROAM_PASSWORD` | Identidade no formato `CPF@ufc.br` e senha institucional |
    | `MQTT_HOST_S` | Endereço do broker |
    | `MQTT_USER_S` / `MQTT_PASS_S` | Usuário `mitha-esp32` e a senha dele |
 
-   Para usar o eduroam da UFC, defina `WIFI_SSID` como `"eduroam"` e preencha as credenciais do eduroam. O ESP32 usa o certificado CA incorporado e se conecta em 2,4 GHz, mesmo se o SSID também estiver disponível em 5 GHz.
+   Com as credenciais da eduroam preenchidas, o ESP32 usa a eduroam da UFC primeiro, com o certificado CA incorporado. Depois de três falhas, tenta a rede reserva até três vezes. Cada tentativa tem até 15 segundos. Se a reserva conectar, o ESP32 permanece nela até a conexão cair. Para usar apenas a eduroam, deixe `WIFI_SSID` vazio (o valor `"eduroam"` também é aceito). Para usar apenas a rede com senha, deixe as credenciais da eduroam vazias.
 
 3. Grave o firmware e abra o Monitor Serial em **115200**. O esperado é ver `MQTT conectado` e, a cada minuto, `--- MQTT publicado ---`.
 
