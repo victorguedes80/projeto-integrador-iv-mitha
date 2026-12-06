@@ -107,7 +107,7 @@ void setup() {
   }
 
   Serial.println("Bomba manual: B5 liga por 5 s, B3 liga por 3 s, B0 desliga");
-  Serial.printf("Coleta e Fuzzy DPV a cada %lu min; primeira avaliacao apos %lu min de historico.\n",
+  Serial.printf("Coleta e controle a cada %lu min; Fuzzy DPV apos %lu min de historico.\n",
                 static_cast<unsigned long>(INTERVALO_COLETA_MIN),
                 static_cast<unsigned long>(JANELA_TENDENCIA_MIN));
 

@@ -81,7 +81,7 @@ ResultadoPulso acionarBomba(unsigned long duracaoMs, bool automatico, int64_t in
 }
 
 // ---------------------------------------------------------------- bloqueios
-// Pausa remota: instante Unix ate quando o fuzzy nao aciona a bomba (0 = sem pausa).
+// Pausa remota: instante Unix ate quando o controle automatico fica pausado.
 // Lida e escrita so na tarefa do loop (callback MQTT e coletas).
 uint32_t pausaAteUnix = 0;
 Preferences preferencias;
@@ -121,6 +121,16 @@ constexpr double MS_POR_ML = PULSO_CALIBRACAO_MS / VOLUME_CALIBRACAO_ML;
 static_assert(DOSE_MAXIMA_ML * MS_POR_ML <= BOMBA_MAX_MS,
               "A dose maxima deve caber no limite de tempo da bomba");
 
+// Use true para reativar o fallback quando não houver amostra da estação.
+constexpr bool BASELINE_ATIVO = false;
+constexpr unsigned long PULSO_BASELINE_MS = 1000;
+static_assert(PULSO_BASELINE_MS <= BOMBA_MAX_MS,
+              "O pulso do baseline deve caber no limite de tempo da bomba");
+
+// A demanda da histerese persiste entre coletas, mesmo com a bomba desligada
+// pelo temporizador no fim de cada pulso.
+bool baselineAberto = false;
+
 // Dois passos de histórico, com espaço para interpolar entre coletas.
 constexpr int TOTAL_AMOSTRAS = JANELA_TENDENCIA_MIN / INTERVALO_COLETA_MIN + 2;
 
@@ -153,51 +163,45 @@ bool calcularTendencia(const AmostraSolo& atual, float& tendencia) {
   return false;
 }
 
-AvaliacaoFuzzy aplicarIrrigacaoFuzzy(float umidade, float tendencia, bool pausada, bool chuva) {
-  const int64_t inicioAvaliacaoUs = esp_timer_get_time();
-  const double projetada = umidade + static_cast<double>(tendencia) * INTERVALO_COLETA_MIN;
-  AvaliacaoFuzzy avaliacao;
-  avaliacao.umidadeProjetada = projetada;
-
-  float temperatura;
-  float umidadeAr;
-  uint32_t idadeEstacaoMs;
-  if (!obterUltimaLeituraEstacao(temperatura, umidadeAr, idadeEstacaoMs)) {
-    Serial.println("Fuzzy DPV | Sem amostra da estacao | Sem pulso automatico");
-    avaliacao.estado = EstadoIrrigacao::SemEstacao;
-    return avaliacao;
-  }
-
-  const double dpv = calcularDpv(temperatura, umidadeAr);
-  const DecisaoFuzzy decisao = calcularFuzzyDpv(projetada, dpv);
-  const double doseMl = DOSE_MAXIMA_ML * decisao.intensidade;
-  const unsigned long duracaoMs = std::lround(doseMl * MS_POR_ML);
-  avaliacao.dpvKpa = dpv;
-  avaliacao.centroide = decisao.centroide;
-  avaliacao.intensidade = decisao.intensidade;
+const char* aplicarPulsoAutomatico(AvaliacaoFuzzy& avaliacao, unsigned long duracaoMs,
+                                  bool pausada, bool chuva, int64_t inicioAvaliacaoUs) {
   avaliacao.estado = EstadoIrrigacao::SemPulso;
-  const char* acao = "Sem pulso automatico";
   if (duracaoMs > 0 && pausada) {
     avaliacao.estado = EstadoIrrigacao::Pausada;
-    acao = "Pulso bloqueado (irrigacao pausada pelo app)";
+    return "Pulso bloqueado (irrigacao pausada pelo app)";
   } else if (duracaoMs > 0 && chuva) {
     avaliacao.estado = EstadoIrrigacao::Chuva;
-    acao = "Pulso bloqueado (chuva detectada)";
+    return "Pulso bloqueado (chuva detectada)";
   } else if (duracaoMs > 0) {
     const ResultadoPulso resultado = acionarBomba(duracaoMs, true, inicioAvaliacaoUs);
     if (resultado == ResultadoPulso::Ligado) {
       avaliacao.estado = EstadoIrrigacao::Iniciada;
       avaliacao.duracaoMs = duracaoMs;
       avaliacao.volumeEstimadoMl = duracaoMs / MS_POR_ML;
-      acao = "Pulso automatico iniciado";
+      return "Pulso automatico iniciado";
     } else if (resultado == ResultadoPulso::Ignorado) {
       avaliacao.estado = EstadoIrrigacao::Ignorada;
-      acao = "Pulso ignorado (bomba ocupada ou comando manual)";
+      return "Pulso ignorado (bomba ocupada ou comando manual)";
     } else {
       avaliacao.estado = EstadoIrrigacao::FalhaTimer;
-      acao = "Falha ao programar o temporizador";
+      return "Falha ao programar o temporizador";
     }
   }
+  return "Sem pulso automatico";
+}
+
+void aplicarIrrigacaoFuzzy(AvaliacaoFuzzy& avaliacao, float umidade, float tendencia,
+                          double dpv, uint32_t idadeEstacaoMs, bool pausada, bool chuva,
+                          int64_t inicioAvaliacaoUs) {
+  const double projetada = umidade + static_cast<double>(tendencia) * INTERVALO_COLETA_MIN;
+  const DecisaoFuzzy decisao = calcularFuzzyDpv(projetada, dpv);
+  const double doseMl = DOSE_MAXIMA_ML * decisao.intensidade;
+  const unsigned long duracaoMs = std::lround(doseMl * MS_POR_ML);
+  avaliacao.umidadeProjetada = projetada;
+  avaliacao.dpvKpa = dpv;
+  avaliacao.centroide = decisao.centroide;
+  avaliacao.intensidade = decisao.intensidade;
+  const char* acao = aplicarPulsoAutomatico(avaliacao, duracaoMs, pausada, chuva, inicioAvaliacaoUs);
   Serial.printf(
     "Fuzzy DPV | Solo: %.1f %% | Projetada: %.2f %% | DPV: %.3f kPa | "
     "Ultima consulta valida ha %lu s | Centroide: %.4f | Intensidade: %.2f %% | "
@@ -205,7 +209,6 @@ AvaliacaoFuzzy aplicarIrrigacaoFuzzy(float umidade, float tendencia, bool pausad
     umidade, projetada, dpv, static_cast<unsigned long>(idadeEstacaoMs / 1000),
     decisao.centroide, 100.0 * decisao.intensidade, doseMl, duracaoMs / 1000.0, acao
   );
-  return avaliacao;
 }
 
 }  // namespace
@@ -253,7 +256,7 @@ void definirPausa(uint32_t ateUnix) {
       acionarBomba(0, false, 0);
     }
   } else {
-    Serial.println("Irrigacao automatica RETOMADA (fuzzy)");
+    Serial.println("Irrigacao automatica RETOMADA");
   }
 }
 
@@ -278,16 +281,41 @@ void iniciarControle() {
 }
 
 AvaliacaoFuzzy avaliarIrrigacao(uint32_t ms, float umidade, float chuvaPct) {
-  const AmostraSolo atual{ms, umidade};
+  const int64_t inicioAvaliacaoUs = esp_timer_get_time();
   const bool pausada = pausaEmVigor();
   const bool chuva = atualizarBloqueioChuva(ms, chuvaPct);
   AvaliacaoFuzzy avaliacao;
-  float tendencia;
-  if (calcularTendencia(atual, tendencia)) {
-    avaliacao = aplicarIrrigacaoFuzzy(umidade, tendencia, pausada, chuva);
-  }
   avaliacao.pausaAte = pausada ? pausaAteUnix : 0;
   avaliacao.bloqueioChuva = chuva;
+  if (!std::isfinite(umidade) || umidade < 0.0f || umidade > 100.0f) {
+    baselineAberto = false;
+    Serial.println("Irrigacao | Sem leitura valida do solo | Sem pulso automatico");
+    return avaliacao;
+  }
+
+  const AmostraSolo atual{ms, umidade};
+  float temperatura;
+  float umidadeAr;
+  uint32_t idadeEstacaoMs;
+  // O servidor só substitui a amostra em memória quando uma consulta é válida.
+  if (obterUltimaLeituraEstacao(temperatura, umidadeAr, idadeEstacaoMs)) {
+    baselineAberto = false;
+    float tendencia;
+    if (calcularTendencia(atual, tendencia)) {
+      aplicarIrrigacaoFuzzy(avaliacao, umidade, tendencia, calcularDpv(temperatura, umidadeAr),
+                            idadeEstacaoMs, pausada, chuva, inicioAvaliacaoUs);
+    }
+  } else if (BASELINE_ATIVO) {
+    avaliacao.baseline = true;
+    const bool pedeAgua = umidade <= 24.0f || (umidade < 27.0f && baselineAberto);
+    const unsigned long duracaoMs = pedeAgua ? PULSO_BASELINE_MS : 0;
+    const char* acao = aplicarPulsoAutomatico(avaliacao, duracaoMs, pausada, chuva, inicioAvaliacaoUs);
+    baselineAberto = pedeAgua && !pausada && !chuva;
+    Serial.printf("Baseline | Sem amostra da estacao | Solo: %.1f %% | Pulso aplicado: %lu ms | %s\n",
+                  umidade, static_cast<unsigned long>(avaliacao.duracaoMs), acao);
+  } else {
+    Serial.println("Irrigacao | Sem amostra da estacao | Sem pulso automatico");
+  }
 
   historico[proximaAmostra] = atual;
   proximaAmostra = (proximaAmostra + 1) % TOTAL_AMOSTRAS;

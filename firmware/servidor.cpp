@@ -190,7 +190,6 @@ void aoReceberMQTT(char* topico, uint8_t* payload, unsigned int tamanho) {
 const char* nomeEstadoIrrigacao(EstadoIrrigacao estado) {
   switch (estado) {
     case EstadoIrrigacao::NaoAvaliada: return "nao_avaliada";
-    case EstadoIrrigacao::SemEstacao: return "sem_estacao";
     case EstadoIrrigacao::SemPulso: return "sem_pulso";
     case EstadoIrrigacao::Iniciada: return "iniciada";
     case EstadoIrrigacao::Ignorada: return "ignorada";
@@ -208,12 +207,14 @@ void adicionarFuzzy(JsonDocument& doc, const AvaliacaoFuzzy& avaliacao) {
   }
 
   JsonObject fuzzy = doc["fuzzy"].to<JsonObject>();
-  fuzzy["umidade_projetada_pct"] = avaliacao.umidadeProjetada;
-  if (avaliacao.estado == EstadoIrrigacao::SemEstacao) {
+  fuzzy["controlador"] = avaliacao.baseline ? "baseline" : "fuzzy_dpv";
+  if (avaliacao.baseline) {
+    fuzzy["umidade_projetada_pct"] = nullptr;
     fuzzy["dpv_kpa"] = nullptr;
     fuzzy["centroide"] = nullptr;
     fuzzy["intensidade"] = nullptr;
   } else {
+    fuzzy["umidade_projetada_pct"] = avaliacao.umidadeProjetada;
     fuzzy["dpv_kpa"] = avaliacao.dpvKpa;
     fuzzy["centroide"] = avaliacao.centroide;
     fuzzy["intensidade"] = avaliacao.intensidade;
