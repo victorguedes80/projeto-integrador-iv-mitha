@@ -293,7 +293,7 @@ O firmware segue este ciclo:
    - **umidade do solo**: pinos AO 36 e DO 27;
    - **chuva/molhamento**: pinos AO 39 e DO 26.
 4. Monta um JSON com as leituras e a avaliação do controlador da mesma coleta e publica no tópico `irrigacao/esp32-01/dados`.
-5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar.
+5. Se o broker estiver indisponível, guarda até 120 leituras e envia a fila assim que a conexão voltar e houver horário válido. Sem Wi-Fi, tenta reconectar a cada quatro novas coletas. Com o período de 1 minuto, as tentativas ficam espaçadas em cerca de 4 minutos.
 6. A partir da terceira coleta, o Fuzzy DPV usa dois intervalos de histórico para projetar a umidade do solo um intervalo à frente. Calcula o DPV e pode iniciar um pulso na mesma coleta. Com `INTERVALO_COLETA_MIN = 1`, a primeira decisão sai após 2 minutos de histórico e a projeção é de 1 minuto. Se a estação ficar indisponível, usa a última amostra válida em memória. Até obter a primeira amostra meteorológica válida, o firmware segue coletando sem iniciar pulsos automáticos. O fallback Baseline está desativado em `firmware/controle.cpp`.
 7. Antes de ligar a bomba, confere dois bloqueios. Os dois bloqueios valem para o Fuzzy DPV e para o Baseline:
    - **Pausa remota:** o app pede ao backend, que publica `{"pausa_ate": <Unix>}` (retido) em `irrigacao/esp32-01/comando`. O ESP32 assina esse tópico, guarda a pausa na flash e só retoma a irrigação automática no horário indicado ou quando recebe `{"pausa_ate": 0}`. Sem relógio válido, uma pausa salva continua valendo.

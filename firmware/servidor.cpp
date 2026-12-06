@@ -37,9 +37,12 @@ WiFiClientSecure mqttWifi;
 PubSubClient mqtt(mqttWifi);
 
 const unsigned long MQTT_RETRY = 5UL * 1000;
+constexpr int COLETAS_POR_RECONEXAO_WIFI = 4;
 
 unsigned long ultimaTentativaMQTT = 0;
 bool primeiraTentativaMQTT = true;
+bool wifiConfigurado = false;
+int coletasSemWifi = 0;
 
 const char* url =
   "https://api.open-meteo.com/v1/forecast"
@@ -82,7 +85,7 @@ Registro fila[FILA_MAX];
 int filaInicio = 0;
 int filaTamanho = 0;
 
-bool iniciarEduroam() {
+bool configurarEduroam() {
 #if defined(EDUROAM_IDENTITY) && defined(EDUROAM_PASSWORD)
   static constexpr char identidade[] = EDUROAM_IDENTITY;
   static constexpr char senha[] = EDUROAM_PASSWORD;
@@ -122,12 +125,42 @@ bool iniciarEduroam() {
                     static_cast<unsigned>(motivo), WiFi.disconnectReasonName(motivo));
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
-    return verificar("iniciar a conexao", esp_wifi_connect());
+    return true;
   }
 #endif
 
   Serial.println("Preencha EDUROAM_IDENTITY e EDUROAM_PASSWORD em secrets.h");
   return false;
+}
+
+bool configurarWifi() {
+  if (!WiFi.STA.begin()) {
+    Serial.println("Falha ao iniciar Wi-Fi");
+    return false;
+  }
+  // O firmware agenda a reconexão conforme o número de coletas.
+  WiFi.setAutoReconnect(false);
+#if SOC_WIFI_SUPPORT_5G
+  if (!WiFi.setBandMode(WIFI_BAND_MODE_2G_ONLY)) {
+    Serial.println("Falha ao selecionar Wi-Fi de 2,4 GHz");
+    return false;
+  }
+#endif
+  if (strcmp(WIFI_SSID, SSID_EDUROAM) == 0) {
+    return configurarEduroam();
+  }
+  return WiFi.STA.connect(WIFI_SSID, WIFI_PASS, 0, nullptr, false);
+}
+
+bool tentarConectarWifi() {
+  if (!wifiConfigurado) {
+    wifiConfigurado = configurarWifi();
+  }
+  if (!wifiConfigurado || !WiFi.STA.reconnect()) {
+    Serial.println("Falha ao solicitar conexao Wi-Fi");
+    return false;
+  }
+  return true;
 }
 
 void verificarMQTT() {
@@ -344,24 +377,8 @@ void iniciarServidor() {
   mqtt.setCallback(aoReceberMQTT);
   mqtt.setSocketTimeout(10);       // TLS precisa de mais tempo
 
-  // Wi-Fi
-  if (!WiFi.STA.begin()) {
-    Serial.println("Falha ao iniciar Wi-Fi");
+  if (!tentarConectarWifi()) {
     return;
-  }
-#if SOC_WIFI_SUPPORT_5G
-  if (!WiFi.setBandMode(WIFI_BAND_MODE_2G_ONLY)) {
-    Serial.println("Falha ao selecionar Wi-Fi de 2,4 GHz");
-    return;
-  }
-#endif
-
-  if (strcmp(WIFI_SSID, SSID_EDUROAM) == 0) {
-    if (!iniciarEduroam()) {
-      return;
-    }
-  } else {
-    WiFi.begin(WIFI_SSID, WIFI_PASS);
   }
 
   Serial.print("Conectando Wi-Fi");
@@ -401,13 +418,17 @@ void iniciarServidor() {
 }
 
 void atualizarServidor() {
-  // Se o ESP ligou sem Wi-Fi, inicia o NTP
-  // assim que a conexao aparecer
-  if (WiFi.status() == WL_CONNECTED) {
-    iniciarNTP();
+  if (WiFi.status() != WL_CONNECTED) {
+    if (coletasSemWifi >= COLETAS_POR_RECONEXAO_WIFI) {
+      coletasSemWifi = 0;
+      Serial.printf("Tentando reconectar Wi-Fi apos %d coletas offline\n", COLETAS_POR_RECONEXAO_WIFI);
+      tentarConectarWifi();
+    }
+    return;
   }
 
-  // Mantem o MQTT conectado
+  coletasSemWifi = 0;
+  iniciarNTP();
   verificarMQTT();
 }
 
@@ -559,6 +580,9 @@ void enfileirar(uint32_t ms, const LeituraSensor& solo, const LeituraSensor& chu
   fila[fim].fuzzy = fuzzy;
 
   filaTamanho++;
+  if (WiFi.status() != WL_CONNECTED) {
+    ++coletasSemWifi;
+  }
 
   Serial.printf(
     "Leituras na fila: %d/%d\n",
