@@ -37,7 +37,11 @@ def enviar(titulo: str, corpo: str, dados: dict[str, str]) -> None:
             token=token,
             notification=messaging.Notification(title=titulo, body=corpo),
             data=dados,
-            android=messaging.AndroidConfig(priority="high"),
+            # Canal "alertas" criado pelo app (MainActivity.kt) com prioridade alta: aparece no topo da tela.
+            android=messaging.AndroidConfig(
+                priority="high",
+                notification=messaging.AndroidNotification(channel_id="alertas"),
+            ),
         )
         try:
             messaging.send(msg, app=_app)

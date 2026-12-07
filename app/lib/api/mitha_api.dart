@@ -35,6 +35,8 @@ abstract class MithaApi {
   Future<Historico> historico({required String sensor, required String periodo, DateTime? inicio, DateTime? fim});
   /// Leitura mais próxima de um instante (toque no gráfico do Histórico).
   Future<Leitura?> leituraEm(DateTime em);
+  /// Registra este celular para receber os alertas como notificação push.
+  Future<void> registrarFcmToken(String token);
   Future<ListaIrrigacoes> irrigacoes({String periodo = 'semana'});
   Future<ListaAlertas> alertas();
   Future<DetalheAlerta> detalheAlerta(int id);
@@ -103,6 +105,10 @@ class HttpMithaApi implements MithaApi {
     final r = await _req('GET', '/leituras/ultima');
     return r == null ? null : Leitura.fromJson(_mapa(r));
   }
+
+  @override
+  Future<void> registrarFcmToken(String token) async =>
+      _req('POST', '/dispositivos/fcm-token', corpo: {'token': token});
 
   @override
   Future<Leitura?> leituraEm(DateTime em) async {

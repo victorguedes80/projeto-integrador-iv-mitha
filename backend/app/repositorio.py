@@ -135,6 +135,15 @@ def umidade_media_entre(dispositivo: str, inicio: datetime, fim: datetime) -> fl
     return r["m"] if r else None
 
 
+def acionamentos_entre(dispositivo: str, inicio: datetime, fim: datetime) -> list[dict]:
+    """Decisões em que a bomba ligou, com inicio < ts < fim, em ordem de tempo."""
+    return db.todos(
+        """SELECT * FROM decisoes WHERE dispositivo = %(d)s AND acionou
+           AND ts > %(i)s AND ts < %(f)s ORDER BY ts""",
+        {"d": dispositivo, "i": inicio, "f": fim},
+    )
+
+
 def marcar_verificado(decisao_id: int, sem_efeito: bool | None) -> None:
     db.executar(
         "UPDATE decisoes SET verificado = true, sem_efeito = %(s)s WHERE id = %(id)s",

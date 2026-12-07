@@ -66,6 +66,9 @@ class DemoMithaApi implements MithaApi {
       ts: DateTime.now().subtract(const Duration(seconds: 40)), soloPct: 24.6, soloAdc: 2112, chuvaPct: 0, temp: 31, ur: 68));
 
   @override
+  Future<void> registrarFcmToken(String token) async {} // demonstração: sem push
+
+  @override
   Future<Leitura?> leituraEm(DateTime em) {
     final fase = em.hour + em.minute / 60;
     return _atraso(Leitura(
