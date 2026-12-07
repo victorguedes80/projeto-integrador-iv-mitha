@@ -3,7 +3,7 @@ library;
 
 const _diasSemana = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
-String _2(int n) => n.toString().padLeft(2, '0');
+String _doisDigitos(int n) => n.toString().padLeft(2, '0');
 
 /// 21.4 → "21,4" (casas = 1); 32.0 → "32".
 String numero(num? v, {int casas = 1}) {
@@ -16,12 +16,12 @@ String numero(num? v, {int casas = 1}) {
 
 String hora(DateTime t) {
   final l = t.toLocal();
-  return '${_2(l.hour)}:${_2(l.minute)}';
+  return '${_doisDigitos(l.hour)}:${_doisDigitos(l.minute)}';
 }
 
 String diaMes(DateTime t) {
   final l = t.toLocal();
-  return '${_2(l.day)}/${_2(l.month)}';
+  return '${_doisDigitos(l.day)}/${_doisDigitos(l.month)}';
 }
 
 String diaSemana(DateTime t) => _diasSemana[t.toLocal().weekday - 1];

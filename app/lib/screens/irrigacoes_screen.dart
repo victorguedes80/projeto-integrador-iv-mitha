@@ -89,7 +89,7 @@ class _IrrigacoesScreenState extends State<IrrigacoesScreen> with AtualizacaoPer
                         IrrigationItem(
                           semEfeito: i.semEfeito,
                           horarioEDuracao: '${hora(i.ts)} · ${segundos(i.duracaoMs)}',
-                          etiqueta: i.rotulo,
+                          etiqueta: i.semEfeito ? 'Sem efeito' : 'Fuzzy',
                           motivo: _motivo(i),
                           onTap: () => widget.aoIrParaAba(1),
                         ),

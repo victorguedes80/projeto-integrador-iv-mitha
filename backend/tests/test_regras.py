@@ -46,7 +46,7 @@ def test_leitura_anormal():
 
 def test_rotulo_e_dose():
     d = {"classe": "muito_alta", "intensidade": 1.0, "dose_ml": 32.76, "duracao_ms": 1787}
-    assert regras.rotulo_fuzzy(d) == "Fuzzy muito alta (100%)"
+    assert regras.rotulo_fuzzy(d) == "Fuzzy muito alta"
     assert regras.formatar_dose(d) == "1,8 s · 33 mL"
 
 
@@ -74,7 +74,7 @@ def test_status_irrigando_e_espera():
     d = {"acao": "acionar", "acionou": True, "ts": AGORA - timedelta(minutes=3), "classe": "alta",
          "intensidade": 0.62, "dose_ml": 20.3, "duracao_ms": 1110}
     s = regras.calcular_status(_leitura(1), d, AGORA)
-    assert s["estado"] == "irrigando" and "Fuzzy alta (62%)" in s["descricao"] and "11:57" in s["descricao"]
+    assert s["estado"] == "irrigando" and "Fuzzy alta" in s["descricao"] and "%" not in s["descricao"] and "11:57" in s["descricao"]
     d2 = {"acao": "nao_acionar", "acionou": False, "ts": AGORA - timedelta(minutes=4)}
     s2 = regras.calcular_status(_leitura(1), d2, AGORA)
     assert s2["estado"] == "em_espera" and "6 min" in s2["descricao"]
