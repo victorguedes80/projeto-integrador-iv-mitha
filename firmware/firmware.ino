@@ -43,13 +43,15 @@ void lerComandosSerial() {
       tamanhoBufferSerial = 0;
 
       if (bufferSerial[0] == 'B' || bufferSerial[0] == 'b') {
-        const char* duracao = bufferSerial + 1;
+        const bool emMilissegundos = bufferSerial[1] == 'M' || bufferSerial[1] == 'm';
+        const char* duracao = bufferSerial + (emMilissegundos ? 2 : 1);
         char* fim;
-        const unsigned long seg = strtoul(duracao, &fim, 10);
+        const unsigned long valor = strtoul(duracao, &fim, 10);
         if (*duracao < '0' || *duracao > '9' || *fim != '\0') {
-          Serial.println("Comando invalido. Use B5, B3 ou B0.");
+          Serial.println("Comando invalido. Use B3 (s), BM150 (ms) ou B0.");
         } else {
-          ligarBomba(min(seg, ULONG_MAX / 1000UL) * 1000UL);
+          const unsigned long ms = emMilissegundos ? valor : min(valor, ULONG_MAX / 1000UL) * 1000UL;
+          ligarBomba(ms);
         }
       } else if (filaHoraSerial == nullptr) {
         aplicarHoraSerial(bufferSerial);
@@ -108,10 +110,10 @@ void setup() {
     Serial.println("Serial no loop: comandos podem esperar pela rede.");
   }
 
-  Serial.println("Bomba manual: B5 liga por 5 s, B3 liga por 3 s, B0 desliga");
-  Serial.printf("Coleta e controle a cada %lu min; Fuzzy DPV apos %lu min de historico.\n",
+  Serial.println("Bomba manual: B3 liga por 3 s, BM150 liga por 150 ms, B0 desliga");
+  Serial.printf("Coleta a cada %lu min; Fuzzy DPV %s.\n",
                 static_cast<unsigned long>(INTERVALO_COLETA_MIN),
-                static_cast<unsigned long>(JANELA_TENDENCIA_MIN));
+                FUZZY_ATIVO ? "ativo" : "desativado");
 
   inicioEsperaMeteo = millis();
   ultimaTentativa = inicioEsperaMeteo - RETRY;

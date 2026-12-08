@@ -7,6 +7,9 @@ constexpr uint32_t INTERVALO_COLETA_MIN = 1;
 constexpr uint32_t INTERVALO_COLETA_MS = INTERVALO_COLETA_MIN * 60UL * 1000;
 constexpr uint32_t JANELA_TENDENCIA_MIN = 2 * INTERVALO_COLETA_MIN;
 
+// Use false para desativar o Fuzzy DPV durante o teste manual da bomba.
+constexpr bool FUZZY_ATIVO = false;
+
 // Bloqueio por chuva para os dois controladores automaticos.
 constexpr bool BLOQUEAR_IRRIGACAO_COM_CHUVA = true;
 // Molhamento (0-100 %) a partir do qual conta como chuva (o app usa o mesmo valor).

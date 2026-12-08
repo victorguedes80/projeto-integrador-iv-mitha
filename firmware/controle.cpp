@@ -301,7 +301,7 @@ AvaliacaoFuzzy avaliarIrrigacao(uint32_t ms, float umidade, float chuvaPct) {
   if (obterUltimaLeituraEstacao(temperatura, umidadeAr, idadeEstacaoMs)) {
     baselineAberto = false;
     float tendencia;
-    if (calcularTendencia(atual, tendencia)) {
+    if (FUZZY_ATIVO && calcularTendencia(atual, tendencia)) {
       aplicarIrrigacaoFuzzy(avaliacao, umidade, tendencia, calcularDpv(temperatura, umidadeAr),
                             idadeEstacaoMs, pausada, chuva, inicioAvaliacaoUs);
     }

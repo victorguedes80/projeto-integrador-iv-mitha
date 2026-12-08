@@ -5,8 +5,11 @@ O teste manual está ativo em `firmware/` e também está disponível no [sketch
 ## Comandos do Monitor Serial
 
 - `B<n>` liga a bomba por `n` segundos, com limite de 10 segundos. `B3` e `B5` pedem 3 e 5 segundos, respectivamente.
+- `BM<n>` liga a bomba por `n` milissegundos, com o mesmo limite de 10 segundos. Para o ensaio no copo, envie um comando por vez: `BM100`, `BM150`, `BM200`, `BM300`, `BM500`, `BM670` e `BM1000`.
 - `B0` desliga a bomba imediatamente, inclusive durante um pulso automático. O prefixo `b` minúsculo também é aceito.
 - Use o Monitor Serial a 115200 baud com final de linha configurado para nova linha. O ajuste de hora pelo Serial permanece disponível.
+
+Para medir apenas os pulsos manuais, configure `FUZZY_ATIVO = false` em [controle.h](controle.h) e mantenha `BASELINE_ATIVO = false` em [controle.cpp](controle.cpp). Após recompilar e gravar o firmware, o Serial informa que o Fuzzy DPV está desativado. A coleta continua a cada minuto. Use `FUZZY_ATIVO = true` e grave novamente para retomar o automático.
 
 ## Timer de desligamento
 
