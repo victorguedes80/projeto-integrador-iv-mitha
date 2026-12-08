@@ -40,9 +40,13 @@ PubSubClient mqtt(mqttWifi);
 const unsigned long MQTT_RETRY = 5UL * 1000;
 constexpr int COLETAS_POR_RECONEXAO_WIFI = 4;
 constexpr int TENTATIVAS_POR_REDE = 3;
+constexpr int MAX_RECUSAS_WIFI = 2;
 constexpr unsigned long TIMEOUT_WIFI_MS = 15000;
+constexpr unsigned long TIMEOUT_DESCONEXAO_WIFI_MS = 2000;
 
 enum class RedeWifi { Nenhuma, Eduroam, Reserva };
+enum class EstadoTentativaWifi { Ociosa, Conectando, Cancelando, Reiniciando };
+enum class EventoDesconexaoWifi { Nenhum, RepeticaoDoCore, Encerramento, Falha };
 
 unsigned long ultimaTentativaMQTT = 0;
 bool primeiraTentativaMQTT = true;
@@ -52,9 +56,11 @@ int coletasSemWifi = 0;
 RedeWifi redeEmTentativa = RedeWifi::Nenhuma;
 RedeWifi redeConfigurada = RedeWifi::Nenhuma;
 int tentativasWifi = 0;
+int recusasWifi = 0;
 unsigned long inicioTentativaWifi = 0;
-bool tentativaWifiEmAndamento = false;
-std::atomic<bool> tentativaWifiFalhou{false};
+unsigned long inicioCancelamentoWifi = 0;
+EstadoTentativaWifi estadoTentativaWifi = EstadoTentativaWifi::Ociosa;
+std::atomic<EventoDesconexaoWifi> eventoDesconexaoWifi{EventoDesconexaoWifi::Nenhum};
 
 #if defined(EDUROAM_IDENTITY) && defined(EDUROAM_PASSWORD)
 constexpr char IDENTIDADE_EDUROAM[] = EDUROAM_IDENTITY;
@@ -157,7 +163,7 @@ bool iniciarInterfaceWifi() {
     return false;
   }
 #endif
-  return true;
+  return WiFi.STA.config();
 }
 
 bool temRedeReserva() {
@@ -167,7 +173,7 @@ bool temRedeReserva() {
 void iniciarCicloWifi() {
   coletasSemWifi = 0;
   tentativasWifi = 0;
-  tentativaWifiEmAndamento = false;
+  recusasWifi = 0;
   redeEmTentativa = TEM_EDUROAM ? RedeWifi::Eduroam
                                : (temRedeReserva() ? RedeWifi::Reserva : RedeWifi::Nenhuma);
   if (redeEmTentativa == RedeWifi::Nenhuma) {
@@ -198,20 +204,53 @@ bool prepararRedeWifi(RedeWifi rede) {
   return true;
 }
 
-void avancarCicloWifi() {
-  if (tentativaWifiEmAndamento) {
-    if (!tentativaWifiFalhou.load() && millis() - inicioTentativaWifi < TIMEOUT_WIFI_MS) {
-      return;
-    }
-    WiFi.STA.disconnect();
-    tentativaWifiEmAndamento = false;
+void cancelarTentativaWifi() {
+  inicioCancelamentoWifi = millis();
+  estadoTentativaWifi = EstadoTentativaWifi::Cancelando;
+  WiFi.STA.disconnect();
+}
+
+void reiniciarInterfaceWifi() {
+  estadoTentativaWifi = EstadoTentativaWifi::Reiniciando;
+  inicioCancelamentoWifi = millis();
+  Serial.println("Wi-Fi: reiniciando interface antes de tentar novamente");
+  if (WiFi.STA.end()) {
+    interfaceWifiIniciada = false;
+    redeConfigurada = RedeWifi::Nenhuma;
+    estadoTentativaWifi = EstadoTentativaWifi::Ociosa;
+  }
+}
+
+void acompanharCancelamentoWifi() {
+  const auto evento = eventoDesconexaoWifi.exchange(EventoDesconexaoWifi::Nenhum);
+  if (evento == EventoDesconexaoWifi::Encerramento || evento == EventoDesconexaoWifi::Falha) {
+    estadoTentativaWifi = EstadoTentativaWifi::Ociosa;
+    return;
+  }
+  if (evento != EventoDesconexaoWifi::RepeticaoDoCore &&
+      millis() - inicioCancelamentoWifi < TIMEOUT_DESCONEXAO_WIFI_MS) {
     return;
   }
 
-  if (tentativasWifi >= TENTATIVAS_POR_REDE) {
+  reiniciarInterfaceWifi();
+}
+
+void avancarCicloWifi() {
+  if (estadoTentativaWifi == EstadoTentativaWifi::Conectando) {
+    const auto evento = eventoDesconexaoWifi.exchange(EventoDesconexaoWifi::Nenhum);
+    if (evento == EventoDesconexaoWifi::Falha) {
+      estadoTentativaWifi = EstadoTentativaWifi::Ociosa;
+    } else if (millis() - inicioTentativaWifi >= TIMEOUT_WIFI_MS) {
+      cancelarTentativaWifi();
+    }
+    return;
+  }
+
+  if (tentativasWifi >= TENTATIVAS_POR_REDE || recusasWifi >= MAX_RECUSAS_WIFI) {
     if (redeEmTentativa == RedeWifi::Eduroam && temRedeReserva()) {
       redeEmTentativa = RedeWifi::Reserva;
       tentativasWifi = 0;
+      recusasWifi = 0;
     } else {
       redeEmTentativa = RedeWifi::Nenhuma;
       coletasSemWifi = 0;
@@ -220,36 +259,45 @@ void avancarCicloWifi() {
     }
   }
 
-  ++tentativasWifi;
   const char* rede = redeEmTentativa == RedeWifi::Eduroam ? SSID_EDUROAM : WIFI_SSID;
-  Serial.printf("Wi-Fi %s: tentativa %d/%d\n", rede, tentativasWifi, TENTATIVAS_POR_REDE);
   if (!interfaceWifiIniciada) {
     interfaceWifiIniciada = iniciarInterfaceWifi();
   }
-  tentativaWifiFalhou.store(false);
-  if (!interfaceWifiIniciada || !prepararRedeWifi(redeEmTentativa) || !WiFi.STA.connect()) {
-    Serial.println("Falha ao solicitar conexao Wi-Fi");
+  eventoDesconexaoWifi.store(EventoDesconexaoWifi::Nenhum);
+  const esp_err_t erro = interfaceWifiIniciada && prepararRedeWifi(redeEmTentativa)
+                        ? esp_wifi_connect()
+                        : ESP_FAIL;
+  if (erro != ESP_OK) {
+    ++recusasWifi;
+    Serial.printf("Wi-Fi %s: solicitacao de conexao recusada (%s, %d/%d)\n",
+                  rede, esp_err_to_name(erro), recusasWifi, MAX_RECUSAS_WIFI);
+    reiniciarInterfaceWifi();
     return;
   }
+
+  recusasWifi = 0;
+  ++tentativasWifi;
   inicioTentativaWifi = millis();
-  tentativaWifiEmAndamento = true;
+  estadoTentativaWifi = EstadoTentativaWifi::Conectando;
+  Serial.printf("Wi-Fi %s: tentativa %d/%d\n", rede, tentativasWifi, TENTATIVAS_POR_REDE);
 }
 
 void registrarEventoWifi() {
   WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
     const auto motivo = static_cast<wifi_err_reason_t>(info.wifi_sta_disconnected.reason);
-    if (motivo == WIFI_REASON_ASSOC_LEAVE) {
-      return;
-    }
     Serial.printf("Wi-Fi desconectado (%u, %s)\n",
                   static_cast<unsigned>(motivo), WiFi.disconnectReasonName(motivo));
     // O Arduino-ESP32 4.0.0 repete a primeira falha internamente.
     static bool primeiraFalha = true;
-    if (primeiraFalha) {
+    if (primeiraFalha && motivo != WIFI_REASON_ASSOC_LEAVE) {
       primeiraFalha = false;
+      eventoDesconexaoWifi.store(EventoDesconexaoWifi::RepeticaoDoCore);
       return;
     }
-    tentativaWifiFalhou.store(true);
+    // O encerramento da tentativa anterior não representa falha da atual.
+    const bool encerramento = motivo == WIFI_REASON_ASSOC_LEAVE || motivo == WIFI_REASON_STA_LEAVING;
+    eventoDesconexaoWifi.store(encerramento ? EventoDesconexaoWifi::Encerramento
+                                           : EventoDesconexaoWifi::Falha);
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 }
 
@@ -472,16 +520,28 @@ void iniciarServidor() {
 }
 
 bool wifiConectado() {
-  return WiFi.status() == WL_CONNECTED && WiFi.STA.hasIP();
+  return estadoTentativaWifi != EstadoTentativaWifi::Cancelando &&
+         estadoTentativaWifi != EstadoTentativaWifi::Reiniciando &&
+         WiFi.status() == WL_CONNECTED && WiFi.STA.hasIP();
 }
 
 void atualizarServidor() {
+  if (estadoTentativaWifi == EstadoTentativaWifi::Cancelando) {
+    acompanharCancelamentoWifi();
+    return;
+  }
+  if (estadoTentativaWifi == EstadoTentativaWifi::Reiniciando) {
+    if (millis() - inicioCancelamentoWifi >= TIMEOUT_DESCONEXAO_WIFI_MS) {
+      reiniciarInterfaceWifi();
+    }
+    return;
+  }
   if (wifiConectado()) {
     if (!wifiEstavaConectado) {
       Serial.printf("Wi-Fi conectado: %s\n", WiFi.SSID().c_str());
       wifiEstavaConectado = true;
       redeEmTentativa = RedeWifi::Nenhuma;
-      tentativaWifiEmAndamento = false;
+      estadoTentativaWifi = EstadoTentativaWifi::Ociosa;
     }
     coletasSemWifi = 0;
     iniciarNTP();
@@ -494,7 +554,11 @@ void atualizarServidor() {
     mqttWifi.stop();
     primeiraTentativaMQTT = true;
     // Uma perda de IP também conta como queda, mesmo se o rádio ainda estiver associado.
-    WiFi.STA.disconnect();
+    if (WiFi.STA.connected()) {
+      eventoDesconexaoWifi.store(EventoDesconexaoWifi::Nenhum);
+      cancelarTentativaWifi();
+      return;
+    }
   }
   if (redeEmTentativa == RedeWifi::Nenhuma && coletasSemWifi >= COLETAS_POR_RECONEXAO_WIFI) {
     Serial.printf("Tentando reconectar Wi-Fi apos %d coletas offline\n", COLETAS_POR_RECONEXAO_WIFI);
