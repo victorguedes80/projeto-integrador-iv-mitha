@@ -299,21 +299,21 @@ O firmware segue este ciclo:
    - **Pausa remota:** o app pede ao backend, que publica `{"pausa_ate": <Unix>}` (retido) em `irrigacao/esp32-01/comando`. O ESP32 assina esse tópico, guarda a pausa na flash e só retoma a irrigação automática no horário indicado ou quando recebe `{"pausa_ate": 0}`. Sem relógio válido, uma pausa salva continua valendo.
    - **Chuva:** com `BLOQUEAR_IRRIGACAO_COM_CHUVA = true` em `firmware/controle.h`, um molhamento a partir de `CHUVA_LIMIAR_PCT` (30 %, o mesmo do app) bloqueia a irrigação, e o bloqueio dura `CHUVA_ESPERA_MIN` (60 min) depois da última leitura com chuva. Use `false` para desativar.
 
-Para a parcela de 150 cm², a intensidade de 100% corresponde a 12,29 mL, a mesma lâmina de 86 L na linha de 105 m². A calibração da bomba é de 55 mL em 3 s. O Monitor Serial informa a dose, a duração do pulso (cerca de 0,67 s a 100%) e a ação executada. Os [comandos manuais](firmware/teste_bomba.md) têm prioridade sobre o fuzzy. `B<n>` substitui o pulso em andamento, e `B0` desliga a bomba até a próxima avaliação automática.
+Na parcela de 150 cm², 100% da escala equivale a 12,29 mL, a mesma lâmina de 86 L na linha de 105 m². A [calibração da bomba](firmware/calibracao_bomba.h) usa interpolação linear por trechos entre as pesagens. A dose de 12,29 mL corresponde a cerca de 919 ms. Pedidos abaixo de 1 mL, o menor ponto medido, ficam sem pulso automático. O Monitor Serial informa a dose solicitada, a duração aplicada e o volume estimado. Os [comandos manuais](firmware/teste_bomba.md) têm prioridade sobre o fuzzy. `B<n>` (segundos) e `BM<n>` (milissegundos) substituem o pulso em andamento. `B0` desliga a bomba até a próxima avaliação automática.
 
 Exemplo de mensagem publicada:
 
 ```json
 {
-  "solo":    {"ts": 1796004028, "adc": 1873, "do": 1, "mv": 1504, "pct": 25.0},
+  "solo":    {"ts": 1796004028, "adc": 1873, "do": 1, "mv": 1631, "pct": 20.0},
   "chuva":   {"ts": 1796004028, "adc": 4095, "do": 1, "pct": 0},
   "estacao": {"ts": 1796004000, "ts_consulta": 1796004027, "temp": 27.3, "ur": 79},
   "fuzzy": {
-    "umidade_projetada_pct": 0,
+    "umidade_projetada_pct": 20.0,
     "dpv_kpa": 0.762,
     "centroide": 0.6256,
     "intensidade": 0.5722,
-    "irrigacao": {"estado": "iniciada", "duracao_ms": 1022, "volume_estimado_ml": 18.74}
+    "irrigacao": {"estado": "iniciada", "duracao_ms": 671, "volume_estimado_ml": 7.02}
   },
   "controle": {"pausa_ate": 0, "bloqueio_chuva": false}
 }

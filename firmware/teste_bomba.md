@@ -11,6 +11,10 @@ O teste manual está ativo em `firmware/` e também está disponível no [sketch
 
 Para medir apenas os pulsos manuais, configure `FUZZY_ATIVO = false` em [controle.h](controle.h) e mantenha `BASELINE_ATIVO = false` em [controle.cpp](controle.cpp). Após recompilar e gravar o firmware, o Serial informa que o Fuzzy DPV está desativado. A coleta continua a cada minuto. Use `FUZZY_ATIVO = true` e grave novamente para retomar o automático.
 
+## Estimativa de volume
+
+A [curva da bomba](calibracao_bomba.h) interpola as pesagens para pulsos de 300 a 3.000 ms. Por exemplo, `BM1500` deve mostrar **23,00 mL estimados** no Serial. No ensaio de verificação, cinco disparos entregaram de 22 a 23 mL, com média de 22,8 mL. Comandos manuais fora da faixa continuam disponíveis e o Serial informa que o pulso está fora da faixa calibrada.
+
 ## Timer de desligamento
 
 - Um temporizador do ESP32 desliga o relé após o prazo, mesmo durante uma operação de rede no `loop()`.

@@ -7,6 +7,7 @@
 #include <freertos/semphr.h>
 #include <algorithm>
 #include <cmath>
+#include "calibracao_bomba.h"
 #include "controlador_fuzzy.h"
 #include "relogio.h"
 #include "servidor.h"
@@ -112,20 +113,21 @@ bool atualizarBloqueioChuva(uint32_t ms, float chuvaPct) {
 }
 
 constexpr uint32_t JANELA_MS = JANELA_TENDENCIA_MIN * 60UL * 1000;
-constexpr double VOLUME_CALIBRACAO_ML = 55.0;
-constexpr unsigned long PULSO_CALIBRACAO_MS = 3000;
 // Converte uma dose em litros na linha de 105 m² para mL na parcela de 150 cm².
 constexpr double ML_PARCELA_POR_L_LINHA = (0.015 / 105.0) * 1000.0;
 constexpr double DOSE_MAXIMA_ML = 86.0 * ML_PARCELA_POR_L_LINHA;
-constexpr double MS_POR_ML = PULSO_CALIBRACAO_MS / VOLUME_CALIBRACAO_ML;
-static_assert(DOSE_MAXIMA_ML * MS_POR_ML <= BOMBA_MAX_MS,
-              "A dose maxima deve caber no limite de tempo da bomba");
+static_assert(DOSE_MAXIMA_ML >= calibracaoBomba::MINIMO.volumeMl &&
+              DOSE_MAXIMA_ML <= calibracaoBomba::MAXIMO.volumeMl,
+              "A dose maxima deve estar na faixa calibrada");
+static_assert(calibracaoBomba::MAXIMO.duracaoMs <= BOMBA_MAX_MS,
+              "A curva calibrada deve caber no limite de tempo da bomba");
 
 // Use true para reativar o fallback quando não houver amostra da estação.
 constexpr bool BASELINE_ATIVO = false;
 constexpr unsigned long PULSO_BASELINE_MS = 1000;
-static_assert(PULSO_BASELINE_MS <= BOMBA_MAX_MS,
-              "O pulso do baseline deve caber no limite de tempo da bomba");
+static_assert(PULSO_BASELINE_MS >= calibracaoBomba::MINIMO.duracaoMs &&
+              PULSO_BASELINE_MS <= calibracaoBomba::MAXIMO.duracaoMs,
+              "O pulso do baseline deve estar na faixa calibrada");
 
 // A demanda da histerese persiste entre coletas, mesmo com a bomba desligada
 // pelo temporizador no fim de cada pulso.
@@ -177,7 +179,7 @@ const char* aplicarPulsoAutomatico(AvaliacaoFuzzy& avaliacao, unsigned long dura
     if (resultado == ResultadoPulso::Ligado) {
       avaliacao.estado = EstadoIrrigacao::Iniciada;
       avaliacao.duracaoMs = duracaoMs;
-      avaliacao.volumeEstimadoMl = duracaoMs / MS_POR_ML;
+      avaliacao.volumeEstimadoMl = calibracaoBomba::estimarVolumeMl(duracaoMs);
       return "Pulso automatico iniciado";
     } else if (resultado == ResultadoPulso::Ignorado) {
       avaliacao.estado = EstadoIrrigacao::Ignorada;
@@ -196,18 +198,22 @@ void aplicarIrrigacaoFuzzy(AvaliacaoFuzzy& avaliacao, float umidade, float tende
   const double projetada = umidade + static_cast<double>(tendencia) * INTERVALO_COLETA_MIN;
   const DecisaoFuzzy decisao = calcularFuzzyDpv(projetada, dpv);
   const double doseMl = DOSE_MAXIMA_ML * decisao.intensidade;
-  const unsigned long duracaoMs = std::lround(doseMl * MS_POR_ML);
+  const unsigned long duracaoMs = calibracaoBomba::calcularDuracaoMs(doseMl);
   avaliacao.umidadeProjetada = projetada;
   avaliacao.dpvKpa = dpv;
   avaliacao.centroide = decisao.centroide;
   avaliacao.intensidade = decisao.intensidade;
   const char* acao = aplicarPulsoAutomatico(avaliacao, duracaoMs, pausada, chuva, inicioAvaliacaoUs);
+  if (doseMl > 0.0 && duracaoMs == 0) {
+    acao = "Sem pulso (dose abaixo da faixa calibrada)";
+  }
   Serial.printf(
     "Fuzzy DPV | Solo: %.1f %% | Projetada: %.2f %% | DPV: %.3f kPa | "
     "Ultima consulta valida ha %lu s | Centroide: %.4f | Intensidade: %.2f %% | "
-    "Dose calculada: %.2f mL em %.3f s | %s\n",
+    "Dose solicitada: %.2f mL | Pulso aplicado: %lu ms | Volume estimado: %.2f mL | %s\n",
     umidade, projetada, dpv, static_cast<unsigned long>(idadeEstacaoMs / 1000),
-    decisao.centroide, 100.0 * decisao.intensidade, doseMl, duracaoMs / 1000.0, acao
+    decisao.centroide, 100.0 * decisao.intensidade, doseMl,
+    static_cast<unsigned long>(avaliacao.duracaoMs), avaliacao.volumeEstimadoMl, acao
   );
 }
 
@@ -217,7 +223,14 @@ void aplicarIrrigacaoFuzzy(AvaliacaoFuzzy& avaliacao, float umidade, float tende
 void ligarBomba(unsigned long duracaoMs) {
   const ResultadoPulso resultado = acionarBomba(duracaoMs, false, 0);
   if (resultado == ResultadoPulso::Ligado) {
-    Serial.printf("Bomba LIGADA (manual) por %lu ms\n", std::min(duracaoMs, BOMBA_MAX_MS));
+    const unsigned long msAplicados = std::min(duracaoMs, BOMBA_MAX_MS);
+    const double volumeMl = calibracaoBomba::estimarVolumeMl(msAplicados);
+    if (std::isfinite(volumeMl)) {
+      Serial.printf("Bomba LIGADA (manual) por %lu ms | Volume estimado: %.2f mL\n",
+                    msAplicados, volumeMl);
+    } else {
+      Serial.printf("Bomba LIGADA (manual) por %lu ms | Fora da faixa calibrada\n", msAplicados);
+    }
   } else if (resultado == ResultadoPulso::Desligado) {
     Serial.println("Bomba DESLIGADA (manual)");
   } else {
