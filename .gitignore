@@ -7,6 +7,9 @@ __pycache__/
 
 # Ambientes virtuais
 .venv/
+.agents/
+.aws/
+.codex/
 venv/
 env/
 *.lock
@@ -22,6 +25,8 @@ env/
 /src/time_serial/
 /src/tmp/
 outputs/
+tmp/
+imgs/solo2024-eventos-linha4
 
 # =========================
 # Dataset
