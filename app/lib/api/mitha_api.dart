@@ -31,7 +31,12 @@ abstract class MithaApi {
   Future<PausaIrrigacao> pausa();
   Future<PausaIrrigacao> pausarIrrigacao({Duration duracao = duracaoPausaPadrao});
   Future<PausaIrrigacao> retomarIrrigacao();
-  Future<Historico> historico({required String sensor, required String periodo});
+  /// Com [inicio] e [fim], devolve só aquele trecho, com passo fino (até 1 min) para o zoom.
+  Future<Historico> historico({required String sensor, required String periodo, DateTime? inicio, DateTime? fim});
+  /// Leitura mais próxima de um instante (toque no gráfico do Histórico).
+  Future<Leitura?> leituraEm(DateTime em);
+  /// Registra este celular para receber os alertas como notificação push.
+  Future<void> registrarFcmToken(String token);
   Future<ListaIrrigacoes> irrigacoes({String periodo = 'semana'});
   Future<ListaAlertas> alertas();
   Future<DetalheAlerta> detalheAlerta(int id);
@@ -102,6 +107,16 @@ class HttpMithaApi implements MithaApi {
   }
 
   @override
+  Future<void> registrarFcmToken(String token) async =>
+      _req('POST', '/dispositivos/fcm-token', corpo: {'token': token});
+
+  @override
+  Future<Leitura?> leituraEm(DateTime em) async {
+    final r = await _req('GET', '/leituras', query: {'em': em.toUtc().toIso8601String()});
+    return r == null ? null : Leitura.fromJson(_mapa(r));
+  }
+
+  @override
   Future<Dispositivo> dispositivo() async => Dispositivo.fromJson(_mapa(await _req('GET', '/dispositivo')));
 
   @override
@@ -117,8 +132,13 @@ class HttpMithaApi implements MithaApi {
       PausaIrrigacao.fromJson(_mapa(await _req('POST', '/irrigacao/retomar')));
 
   @override
-  Future<Historico> historico({required String sensor, required String periodo}) async =>
-      Historico.fromJson(_mapa(await _req('GET', '/historico', query: {'sensor': sensor, 'periodo': periodo})));
+  Future<Historico> historico({required String sensor, required String periodo, DateTime? inicio, DateTime? fim}) async =>
+      Historico.fromJson(_mapa(await _req('GET', '/historico', query: {
+        'sensor': sensor,
+        'periodo': periodo,
+        if (inicio != null) 'inicio': inicio.toUtc().toIso8601String(),
+        if (fim != null) 'fim': fim.toUtc().toIso8601String(),
+      })));
 
   @override
   Future<ListaIrrigacoes> irrigacoes({String periodo = 'semana'}) async =>

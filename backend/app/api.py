@@ -103,9 +103,27 @@ def dispositivo():
 
 # ---------------------------------------------------------------- Histórico
 
-PERIODOS = {"dia": (timedelta(days=1), "10 minutes"),
-            "semana": (timedelta(days=7), "1 hour"),
-            "safra": (timedelta(days=120), "1 day")}
+# Passo da média de cada período: fino o bastante para o zoom do gráfico no app
+# (dia ≈ 720 pontos, semana ≈ 670, safra ≈ 960).
+PERIODOS = {"dia": (timedelta(days=1), "2 minutes"),
+            "semana": (timedelta(days=7), "15 minutes"),
+            "safra": (timedelta(days=120), "3 hours")}
+
+
+def passo_para_janela(janela: timedelta) -> str:
+    """Passo da média para um trecho pedido pelo zoom do app (inicio/fim): ~60 a 400 pontos.
+
+    As leituras chegam a cada 1 min, então trechos de até 3 h vêm com todas as medições.
+    """
+    if janela <= timedelta(hours=3):
+        return "1 minute"
+    if janela <= timedelta(hours=12):
+        return "2 minutes"
+    if janela <= timedelta(days=2):
+        return "5 minutes"
+    if janela <= timedelta(days=8):
+        return "15 minutes"
+    return "3 hours"
 
 
 @rotas.get("/historico")
@@ -113,6 +131,8 @@ def historico(sensor: Literal["umidade_solo", "chuva", "temperatura", "umidade_a
               periodo: Literal["dia", "semana", "safra"] = "semana",
               inicio: datetime | None = None, fim: datetime | None = None):
     duracao, passo = PERIODOS[periodo]
+    if inicio is not None and fim is not None:  # trecho ampliado no app
+        passo = passo_para_janela(fim - inicio)
     fim = fim or agora()
     inicio = inicio or fim - duracao
     return {
@@ -140,7 +160,7 @@ def irrigacoes(periodo: Literal["dia", "semana", "safra"] = "semana"):
     itens = repo.irrigacoes(inicio, fim)
     for i in itens:
         i["tipo"] = "sem_efeito" if i["sem_efeito"] else "fuzzy"
-        i["rotulo"] = "Sem efeito" if i["sem_efeito"] else f"Fuzzy · {round(100 * (i['intensidade'] or 0))}%"
+        i["rotulo"] = "Sem efeito" if i["sem_efeito"] else "Fuzzy"
     return {
         "resumo": {"quantidade": len(itens), "total_ml": round(sum(i["dose_ml"] or 0 for i in itens), 1)},
         "itens": itens,

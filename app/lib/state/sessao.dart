@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/demo_api.dart';
 import '../api/mitha_api.dart';
+import '../notificacoes.dart';
 
 /// Sessão do usuário: guarda o token e entrega a API certa (real ou demonstração).
 class Sessao extends ChangeNotifier {
@@ -42,6 +43,7 @@ class Sessao extends ChangeNotifier {
   }
 
   Future<void> sair() async {
+    if (!_demo) await Notificacoes.esquecer();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_chaveToken);
     _api = null;

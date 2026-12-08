@@ -75,7 +75,7 @@ void main() {
       final l = ListaIrrigacoes.fromJson({
         'resumo': {'quantidade': 2, 'total_ml': 52.6},
         'itens': [
-          {'id': 1, 'ts': '2026-11-30T09:12:00+00:00', 'tipo': 'fuzzy', 'rotulo': 'Fuzzy · 62%', 'sem_efeito': false,
+          {'id': 1, 'ts': '2026-11-30T09:12:00+00:00', 'tipo': 'fuzzy', 'rotulo': 'Fuzzy', 'sem_efeito': false,
            'intensidade': 0.62, 'dose_ml': 20.3, 'duracao_ms': 1110, 'solo_projetado': 20.9, 'dpv_kpa': 2.16},
           {'id': 2, 'ts': '2026-11-29T21:30:00+00:00', 'tipo': 'sem_efeito', 'rotulo': 'Sem efeito', 'sem_efeito': true},
         ],

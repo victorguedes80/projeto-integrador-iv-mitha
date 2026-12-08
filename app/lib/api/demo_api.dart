@@ -39,12 +39,12 @@ class DemoMithaApi implements MithaApi {
       ? StatusSistema(
           estado: 'pausado',
           titulo: 'Irrigação pausada',
-          descricao: 'Retoma às ${_2(_pausaAte!.hour)}:${_2(_pausaAte!.minute)} · '
+          descricao: 'Retoma às ${_doisDigitos(_pausaAte!.hour)}:${_doisDigitos(_pausaAte!.minute)} · '
               'o fuzzy continua registrando as leituras')
       : StatusSistema(
           estado: 'em_espera', titulo: 'Em espera', descricao: 'Solo adequado · próxima decisão em 4 min'));
 
-  static String _2(int n) => n.toString().padLeft(2, '0');
+  static String _doisDigitos(int n) => n.toString().padLeft(2, '0');
 
   @override
   Future<PausaIrrigacao> pausa() => _atraso(_pausa);
@@ -66,16 +66,53 @@ class DemoMithaApi implements MithaApi {
       ts: DateTime.now().subtract(const Duration(seconds: 40)), soloPct: 24.6, soloAdc: 2112, chuvaPct: 0, temp: 31, ur: 68));
 
   @override
+  Future<void> registrarFcmToken(String token) async {} // demonstração: sem push
+
+  @override
+  Future<Leitura?> leituraEm(DateTime em) {
+    final fase = em.hour + em.minute / 60;
+    return _atraso(Leitura(
+        ts: em,
+        soloPct: double.parse((23 + 2.5 * sin(fase / 24 * 2 * pi)).toStringAsFixed(1)),
+        soloAdc: 2112,
+        chuvaPct: 0,
+        temp: double.parse((28 + 4 * sin((fase - 9) / 24 * 2 * pi)).toStringAsFixed(1)),
+        ur: double.parse((65 - 15 * sin((fase - 9) / 24 * 2 * pi)).toStringAsFixed(0))));
+  }
+
+  @override
   Future<Dispositivo> dispositivo() => _atraso(Dispositivo(
       id: 'esp32-01', online: true, ultimaLeitura: DateTime.now().subtract(const Duration(seconds: 40))));
 
+  /// Trecho ampliado do modo demonstração: uma leitura por minuto com pequena oscilação.
+  Historico _trechoDemo(String sensor, DateTime inicio, DateTime fim) {
+    final (base, amplitude) = switch (sensor) {
+      'temperatura' => (28.0, 4.0),
+      'umidade_ar' => (65.0, 15.0),
+      'chuva' => (2.0, 2.0),
+      _ => (23.0, 2.5),
+    };
+    final pontos = <Ponto>[];
+    for (var t = inicio; t.isBefore(fim); t = t.add(const Duration(minutes: 1))) {
+      final h = t.hour + t.minute / 60;
+      final v = base + amplitude * sin(h / 24 * 2 * pi) + 0.3 * sin(t.minute / 3);
+      pontos.add(Ponto(t, double.parse(v.toStringAsFixed(2))));
+    }
+    return Historico(inicio: inicio, fim: fim, pontos: pontos, irrigacoes: const []);
+  }
+
   @override
-  Future<Historico> historico({required String sensor, required String periodo}) {
+  Future<Historico> historico({required String sensor, required String periodo, DateTime? inicio, DateTime? fim}) {
+    if (inicio != null && fim != null) return _atraso(_trechoDemo(sensor, inicio, fim));
+    return _periodoDemo(sensor, periodo);
+  }
+
+  Future<Historico> _periodoDemo(String sensor, String periodo) {
     final fim = DateTime.now();
     final (duracao, passo) = switch (periodo) {
-      'dia' => (const Duration(days: 1), const Duration(minutes: 10)),
-      'safra' => (const Duration(days: 120), const Duration(days: 1)),
-      _ => (const Duration(days: 7), const Duration(hours: 1)),
+      'dia' => (const Duration(days: 1), const Duration(minutes: 2)),
+      'safra' => (const Duration(days: 120), const Duration(hours: 3)),
+      _ => (const Duration(days: 7), const Duration(minutes: 15)),
     };
     final inicio = fim.subtract(duracao);
     final (base, amplitude) = switch (sensor) {
@@ -111,13 +148,13 @@ class DemoMithaApi implements MithaApi {
     DateTime h(int diasAtras, int hora, int min) =>
         DateTime(hoje.year, hoje.month, hoje.day - diasAtras, hora, min);
     final itens = [
-      Irrigacao(id: 4, ts: h(0, 6, 12), semEfeito: false, rotulo: 'Fuzzy · 62%', classe: 'alta', intensidade: 0.62,
+      Irrigacao(id: 4, ts: h(0, 6, 12), semEfeito: false, rotulo: 'Fuzzy', classe: 'alta', intensidade: 0.62,
           doseMl: 20.3, duracaoMs: 1110, soloProjetado: 20.9, dpvKpa: 2.16),
-      Irrigacao(id: 3, ts: h(0, 14, 5), semEfeito: false, rotulo: 'Fuzzy · 25%', classe: 'baixa', intensidade: 0.25,
+      Irrigacao(id: 3, ts: h(0, 14, 5), semEfeito: false, rotulo: 'Fuzzy', classe: 'baixa', intensidade: 0.25,
           doseMl: 8.2, duracaoMs: 447, soloProjetado: 22.4, dpvKpa: 1.10),
       Irrigacao(id: 2, ts: h(1, 18, 30), semEfeito: true, rotulo: 'Sem efeito', classe: 'muito_alta', intensidade: 1.0,
           doseMl: 32.8, duracaoMs: 1787, soloProjetado: 20.1, dpvKpa: 2.40),
-      Irrigacao(id: 1, ts: h(1, 5, 58), semEfeito: false, rotulo: 'Fuzzy · 48%', classe: 'moderada', intensidade: 0.48,
+      Irrigacao(id: 1, ts: h(1, 5, 58), semEfeito: false, rotulo: 'Fuzzy', classe: 'moderada', intensidade: 0.48,
           doseMl: 15.7, duracaoMs: 858, soloProjetado: 21.6, dpvKpa: 1.45),
     ]..sort((a, b) => b.ts.compareTo(a.ts));
     return _atraso(ListaIrrigacoes(quantidade: 9, totalMl: 142, itens: itens));

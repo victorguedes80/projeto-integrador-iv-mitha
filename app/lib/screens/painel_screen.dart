@@ -193,8 +193,9 @@ class _ControlePausaState extends State<_ControlePausa> {
         content: Text('A bomba não liga sozinha até ${quando(fim).toLowerCase()}. '
             'O fuzzy continua registrando as leituras, e você pode retomar a qualquer momento.'),
         actions: [
+          // TextButton: no tema, FilledButton/OutlinedButton ocupam a largura toda.
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Pausar')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Pausar')),
         ],
       ),
     );
@@ -233,27 +234,35 @@ class _ControlePausaState extends State<_ControlePausa> {
         : 'Irrigação automática ativa';
     final detalhe = p.pausado
         ? (p.confirmado ? 'O ESP32 confirmou a pausa' : 'Aguardando o ESP32 confirmar')
-        : 'O fuzzy decide a cada coleta';
+        : 'A bomba liga sozinha quando o solo precisar de água';
 
+    // Texto em cima e botão largo embaixo: os botões do tema têm largura
+    // mínima infinita e não cabem numa Row ao lado do texto.
     return MithaCard(
-      child: Row(children: [
-        IconBubble(p.pausado ? MithaIcons.relogio : MithaIcons.irrigacao,
-            color: p.pausado ? c.alerta : c.primaria),
-        const SizedBox(width: MithaSpacing.md),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(titulo, style: t.titleSmall),
-            const SizedBox(height: MithaSpacing.xs),
-            Text(detalhe, style: t.bodySmall!.copyWith(color: c.textoSec)),
-          ]),
-        ),
-        const SizedBox(width: MithaSpacing.sm),
-        if (_enviando)
-          const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-        else if (p.pausado)
-          FilledButton(onPressed: _retomar, child: const Text('Retomar'))
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          IconBubble(p.pausado ? MithaIcons.relogio : MithaIcons.irrigacao,
+              color: p.pausado ? c.alerta : c.primaria),
+          const SizedBox(width: MithaSpacing.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(titulo, style: t.titleSmall),
+              const SizedBox(height: MithaSpacing.xs),
+              Text(detalhe, style: t.bodySmall!.copyWith(color: c.textoSec)),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: MithaSpacing.md),
+        if (p.pausado)
+          FilledButton(
+            onPressed: _enviando ? null : _retomar,
+            child: Text(_enviando ? 'Enviando...' : 'Retomar irrigação automática'),
+          )
         else
-          OutlinedButton(onPressed: _pausar, child: Text('Pausar ${duracaoPausaPadrao.inHours} h')),
+          OutlinedButton(
+            onPressed: _enviando ? null : _pausar,
+            child: Text(_enviando ? 'Enviando...' : 'Pausar irrigação por ${duracaoPausaPadrao.inHours} h'),
+          ),
       ]),
     );
   }

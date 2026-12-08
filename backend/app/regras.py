@@ -207,10 +207,9 @@ def formatar_dose(decisao: dict) -> str:
 
 
 def rotulo_fuzzy(decisao: dict) -> str:
-    """Ex.: 'Fuzzy alta (62%)'."""
+    """Ex.: 'Fuzzy alta' (sem a intensidade em %, que não diz nada a quem usa o app)."""
     classe = NOME_CLASSE.get(decisao.get("classe") or "", "")
-    pct = round(100 * (decisao.get("intensidade") or 0))
-    return f"Fuzzy {classe} ({pct}%)".replace("  ", " ")
+    return f"Fuzzy {classe}".strip()
 
 
 def _minutos(delta: timedelta) -> int:
