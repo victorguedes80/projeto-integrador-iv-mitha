@@ -61,4 +61,11 @@ inline unsigned long calcularDuracaoMs(double volumeMl) {
   }
   return MAXIMO.duracaoMs;
 }
+constexpr double DOSE_MINIMA_AUTOMATICA_ML = 4.0;
+static_assert(CURVA[1].volumeMl == DOSE_MINIMA_AUTOMATICA_ML && CURVA[1].duracaoMs == 500,
+              "O piso automatico deve coincidir com o pulso medido de 500 ms");
+
+inline unsigned long calcularPulsoAutomaticoMs(double doseMl) {
+  return doseMl >= DOSE_MINIMA_AUTOMATICA_ML ? calcularDuracaoMs(doseMl) : 0;
+}
 }  // namespace calibracaoBomba

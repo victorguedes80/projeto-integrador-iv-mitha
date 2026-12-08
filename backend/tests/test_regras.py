@@ -93,6 +93,15 @@ def test_decisao_embutida_irrigacao_iniciada():
     assert abs(d["tendencia_pct_min"] - (-0.5)) < 1e-9 and d["temp"] == 31.0
 
 
+def test_decisao_com_dose_solicitada_preserva_pulso_zero():
+    for estado in ("bloqueio_diario", "espera_inicial", "espera_pos_pulso", "ignorada", "falha_timer", "pausada", "chuva"):
+        msg = {"fuzzy": {"dose_solicitada_ml": 10.43, "intensidade": 0.497,
+                         "irrigacao": {"estado": estado, "duracao_ms": 0, "volume_estimado_ml": 0}}}
+        d = regras.decisao_da_leitura(msg, _leitura_fuzzy())
+        assert d["acionou"] is False
+        assert d["dose_ml"] == 0 and d["duracao_ms"] == 0
+
+
 def test_decisao_embutida_sem_pulso_sem_estacao_e_ausente():
     sem_pulso = {"fuzzy": {"umidade_projetada_pct": 70, "dpv_kpa": 0.5, "intensidade": 0,
                            "irrigacao": {"estado": "sem_pulso", "duracao_ms": 0, "volume_estimado_ml": 0}}}

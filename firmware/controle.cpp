@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <nvs.h>
 #include <driver/gpio.h>
 #include <esp_timer.h>
 #include <freertos/semphr.h>
@@ -9,6 +10,7 @@
 #include <cmath>
 #include "calibracao_bomba.h"
 #include "controlador_fuzzy.h"
+#include "limite_diario.h"
 #include "relogio.h"
 #include "servidor.h"
 
@@ -26,12 +28,25 @@ const unsigned long BOMBA_MAX_MS = 10UL * 1000;
 // O loop, o Monitor Serial e o timer rodam em tarefas diferentes.
 SemaphoreHandle_t mutexBomba = nullptr;
 esp_timer_handle_t timerBomba = nullptr;
+constexpr int64_t ESPERA_IRRIGACAO_US = 15LL * 60 * 1000000;
+int64_t primeiraColetaValidaUs = -1;  // Acessada apenas na tarefa das coletas.
+int64_t ultimoDesligamentoUs = -1;
 int64_t fimPulsoUs = 0;
+bool comunicarFimPulso = false;
 int64_t ultimoComandoManualUs = -1;
 
 // Escreve no pino respeitando o nivel de acionamento do modulo
 void escreverBomba(bool ligar) {
   digitalWrite(BOMBA_PIN, (ligar == BOMBA_ATIVA_EM_HIGH) ? HIGH : LOW);
+}
+
+// Chamado sob o mutex. fimPulsoUs só é positivo enquanto o relé está ligado.
+void desligarPulso() {
+  if (fimPulsoUs != 0) {
+    escreverBomba(false);
+    ultimoDesligamentoUs = esp_timer_get_time();
+    fimPulsoUs = 0;
+  }
 }
 
 bool pulsoVencido() {
@@ -42,12 +57,72 @@ void desligarNoPrazo(void*) {
   xSemaphoreTake(mutexBomba, portMAX_DELAY);
   // Um alarme anterior pode chegar depois de um comando manual rearmar o timer.
   if (pulsoVencido()) {
-    escreverBomba(false);
+    desligarPulso();
+    comunicarFimPulso = true;
   }
   xSemaphoreGive(mutexBomba);
 }
 
-enum class ResultadoPulso { Ligado, Desligado, Ignorado, Falha };
+enum class ResultadoPulso { Ligado, Desligado, Ignorado, EsperaInicial, EsperaPosPulso, Falha,
+                            LimiteDiario, SemHora, ForaDaCurva, Virada, FalhaConsumo };
+
+// Um único registro NVS contém dia e volume. A reserva precede o acionamento
+// para que uma queda de energia durante o pulso preserve o teto.
+nvs_handle_t memoriaConsumo;
+bool memoriaConsumoAberta = false;
+limiteDiario::Consumo consumoDiario{};
+
+ResultadoPulso reservarVolume(unsigned long duracaoMs) {
+  if (!memoriaConsumoAberta) {
+    return ResultadoPulso::FalhaConsumo;
+  }
+  limiteDiario::Consumo novo{};
+  const auto estado = limiteDiario::calcularReserva(obterUnix(), duracaoMs, consumoDiario, novo);
+  switch (estado) {
+    case limiteDiario::Estado::SemSaldo: return ResultadoPulso::LimiteDiario;
+    case limiteDiario::Estado::SemHora: return ResultadoPulso::SemHora;
+    case limiteDiario::Estado::ForaDaCurva: return ResultadoPulso::ForaDaCurva;
+    case limiteDiario::Estado::Virada: return ResultadoPulso::Virada;
+    case limiteDiario::Estado::Permitido: break;
+  }
+  if (nvs_set_blob(memoriaConsumo, "consumo_dia", &novo, sizeof(novo)) != ESP_OK ||
+      nvs_commit(memoriaConsumo) != ESP_OK) {
+    memoriaConsumoAberta = false;
+    return ResultadoPulso::FalhaConsumo;
+  }
+  // Confira a hora novamente após a escrita em flash.
+  limiteDiario::Consumo conferencia{};
+  const auto confirmado = limiteDiario::calcularReserva(obterUnix(), duracaoMs, consumoDiario, conferencia);
+  consumoDiario = novo;
+  if (confirmado != limiteDiario::Estado::Permitido || conferencia.dia != novo.dia) {
+    return ResultadoPulso::Virada;
+  }
+  return ResultadoPulso::Ligado;
+}
+
+const char* motivoBloqueioDiario(ResultadoPulso resultado) {
+  switch (resultado) {
+    case ResultadoPulso::LimiteDiario: return "Saldo diario de 50 mL insuficiente";
+    case ResultadoPulso::SemHora: return "Relogio invalido para o controle diario";
+    case ResultadoPulso::ForaDaCurva: return "Duracao fora da curva medida da bomba";
+    case ResultadoPulso::Virada: return "Aguardando meia-noite de Fortaleza";
+    case ResultadoPulso::FalhaConsumo: return "Consumo diario indisponivel na flash";
+    default: return nullptr;
+  }
+}
+
+ResultadoPulso verificarPermissaoAutomatica(int64_t agoraUs, int64_t inicioAvaliacaoUs) {
+  if (fimPulsoUs != 0 || ultimoComandoManualUs >= inicioAvaliacaoUs) {
+    return ResultadoPulso::Ignorado;
+  }
+  if (primeiraColetaValidaUs < 0 || agoraUs - primeiraColetaValidaUs < ESPERA_IRRIGACAO_US) {
+    return ResultadoPulso::EsperaInicial;
+  }
+  if (ultimoDesligamentoUs >= 0 && agoraUs - ultimoDesligamentoUs < ESPERA_IRRIGACAO_US) {
+    return ResultadoPulso::EsperaPosPulso;
+  }
+  return ResultadoPulso::Ligado;
+}
 
 ResultadoPulso acionarBomba(unsigned long duracaoMs, bool automatico, int64_t inicioAvaliacaoUs) {
   if (mutexBomba == nullptr || timerBomba == nullptr) {
@@ -56,18 +131,25 @@ ResultadoPulso acionarBomba(unsigned long duracaoMs, bool automatico, int64_t in
 
   xSemaphoreTake(mutexBomba, portMAX_DELAY);
   const int64_t agoraUs = esp_timer_get_time();
-  if (automatico && (fimPulsoUs > agoraUs || ultimoComandoManualUs >= inicioAvaliacaoUs)) {
-    xSemaphoreGive(mutexBomba);
-    return ResultadoPulso::Ignorado;
-  }
-  if (!automatico) {
+  if (automatico) {
+    const ResultadoPulso bloqueio = verificarPermissaoAutomatica(agoraUs, inicioAvaliacaoUs);
+    if (bloqueio != ResultadoPulso::Ligado) {
+      xSemaphoreGive(mutexBomba);
+      return bloqueio;
+    }
+  } else {
     ultimoComandoManualUs = agoraUs;
   }
 
   esp_timer_stop(timerBomba);
-  fimPulsoUs = 0;
+  desligarPulso();  // A escrita em flash ocorre com o relé já desligado.
   ResultadoPulso resultado = ResultadoPulso::Desligado;
   if (duracaoMs > 0) {
+    const ResultadoPulso reserva = reservarVolume(duracaoMs);
+    if (reserva != ResultadoPulso::Ligado) {
+      xSemaphoreGive(mutexBomba);
+      return reserva;
+    }
     const uint64_t duracaoUs = std::min(duracaoMs, BOMBA_MAX_MS) * 1000ULL;
     const int64_t fimUs = esp_timer_get_time() + duracaoUs;
     resultado = ResultadoPulso::Falha;
@@ -76,7 +158,11 @@ ResultadoPulso acionarBomba(unsigned long duracaoMs, bool automatico, int64_t in
       resultado = ResultadoPulso::Ligado;
     }
   }
-  escreverBomba(resultado == ResultadoPulso::Ligado);
+  if (resultado == ResultadoPulso::Ligado) {
+    escreverBomba(true);
+  } else {
+    desligarPulso();
+  }
   xSemaphoreGive(mutexBomba);
   return resultado;
 }
@@ -113,12 +199,8 @@ bool atualizarBloqueioChuva(uint32_t ms, float chuvaPct) {
 }
 
 constexpr uint32_t JANELA_MS = JANELA_TENDENCIA_MIN * 60UL * 1000;
-// Converte uma dose em litros na linha de 105 m² para mL na parcela de 150 cm².
-constexpr double ML_PARCELA_POR_L_LINHA = (0.015 / 105.0) * 1000.0;
-constexpr double DOSE_MAXIMA_ML = 86.0 * ML_PARCELA_POR_L_LINHA;
-static_assert(DOSE_MAXIMA_ML >= calibracaoBomba::MINIMO.volumeMl &&
-              DOSE_MAXIMA_ML <= calibracaoBomba::MAXIMO.volumeMl,
-              "A dose maxima deve estar na faixa calibrada");
+static_assert(DOSE_MAXIMA_FUZZY_ML <= calibracaoBomba::MAXIMO.volumeMl,
+              "O universo fuzzy deve caber na curva calibrada");
 static_assert(calibracaoBomba::MAXIMO.duracaoMs <= BOMBA_MAX_MS,
               "A curva calibrada deve caber no limite de tempo da bomba");
 
@@ -181,6 +263,15 @@ const char* aplicarPulsoAutomatico(AvaliacaoFuzzy& avaliacao, unsigned long dura
       avaliacao.duracaoMs = duracaoMs;
       avaliacao.volumeEstimadoMl = calibracaoBomba::estimarVolumeMl(duracaoMs);
       return "Pulso automatico iniciado";
+    } else if (const char* motivo = motivoBloqueioDiario(resultado)) {
+      avaliacao.estado = EstadoIrrigacao::BloqueioDiario;
+      return motivo;
+    } else if (resultado == ResultadoPulso::EsperaInicial) {
+      avaliacao.estado = EstadoIrrigacao::EsperaInicial;
+      return "Aguardando 15 min desde a primeira coleta valida";
+    } else if (resultado == ResultadoPulso::EsperaPosPulso) {
+      avaliacao.estado = EstadoIrrigacao::EsperaPosPulso;
+      return "Aguardando 15 min desde o desligamento da bomba";
     } else if (resultado == ResultadoPulso::Ignorado) {
       avaliacao.estado = EstadoIrrigacao::Ignorada;
       return "Pulso ignorado (bomba ocupada ou comando manual)";
@@ -196,23 +287,23 @@ void aplicarIrrigacaoFuzzy(AvaliacaoFuzzy& avaliacao, float umidade, float tende
                           double dpv, uint32_t idadeEstacaoMs, bool pausada, bool chuva,
                           int64_t inicioAvaliacaoUs) {
   const double projetada = umidade + static_cast<double>(tendencia) * INTERVALO_COLETA_MIN;
-  const DecisaoFuzzy decisao = calcularFuzzyDpv(projetada, dpv);
-  const double doseMl = DOSE_MAXIMA_ML * decisao.intensidade;
-  const unsigned long duracaoMs = calibracaoBomba::calcularDuracaoMs(doseMl);
+  const double doseMl = calcularFuzzyDpv(projetada, dpv);
+  const unsigned long duracaoMs = calibracaoBomba::calcularPulsoAutomaticoMs(doseMl);
   avaliacao.umidadeProjetada = projetada;
   avaliacao.dpvKpa = dpv;
-  avaliacao.centroide = decisao.centroide;
-  avaliacao.intensidade = decisao.intensidade;
+  avaliacao.doseSolicitadaMl = doseMl;
+  avaliacao.centroide = doseMl / DOSE_MAXIMA_FUZZY_ML;
+  avaliacao.intensidade = duracaoMs ? avaliacao.centroide : 0;
   const char* acao = aplicarPulsoAutomatico(avaliacao, duracaoMs, pausada, chuva, inicioAvaliacaoUs);
   if (doseMl > 0.0 && duracaoMs == 0) {
-    acao = "Sem pulso (dose abaixo da faixa calibrada)";
+    acao = "Sem pulso (dose abaixo de 4 mL)";
   }
   Serial.printf(
     "Fuzzy DPV | Solo: %.1f %% | Projetada: %.2f %% | DPV: %.3f kPa | "
     "Ultima consulta valida ha %lu s | Centroide: %.4f | Intensidade: %.2f %% | "
     "Dose solicitada: %.2f mL | Pulso aplicado: %lu ms | Volume estimado: %.2f mL | %s\n",
     umidade, projetada, dpv, static_cast<unsigned long>(idadeEstacaoMs / 1000),
-    decisao.centroide, 100.0 * decisao.intensidade, doseMl,
+    avaliacao.centroide, 100.0 * avaliacao.intensidade, doseMl,
     static_cast<unsigned long>(avaliacao.duracaoMs), avaliacao.volumeEstimadoMl, acao
   );
 }
@@ -231,6 +322,8 @@ void ligarBomba(unsigned long duracaoMs) {
     } else {
       Serial.printf("Bomba LIGADA (manual) por %lu ms | Fora da faixa calibrada\n", msAplicados);
     }
+  } else if (const char* motivo = motivoBloqueioDiario(resultado)) {
+    Serial.printf("Bomba bloqueada (manual): %s\n", motivo);
   } else if (resultado == ResultadoPulso::Desligado) {
     Serial.println("Bomba DESLIGADA (manual)");
   } else {
@@ -243,11 +336,12 @@ void verificarBomba() {
     return;
   }
   xSemaphoreTake(mutexBomba, portMAX_DELAY);
-  const bool vencido = pulsoVencido();
-  if (vencido) {
-    escreverBomba(false);
-    fimPulsoUs = 0;
+  if (pulsoVencido()) {
+    desligarPulso();
+    comunicarFimPulso = true;
   }
+  const bool vencido = comunicarFimPulso;
+  comunicarFimPulso = false;
   xSemaphoreGive(mutexBomba);
   if (vencido) {
     Serial.println("Bomba DESLIGADA (fim do pulso)");
@@ -287,6 +381,12 @@ void iniciarControle() {
 
   // A pausa sobrevive a reinicios; o comando retido no broker a confirma depois.
   preferencias.begin("mitha", false);
+  if (nvs_open("mitha", NVS_READWRITE, &memoriaConsumo) == ESP_OK) {
+    size_t tamanho = sizeof(consumoDiario);
+    const esp_err_t erro = nvs_get_blob(memoriaConsumo, "consumo_dia", &consumoDiario, &tamanho);
+    memoriaConsumoAberta = erro == ESP_ERR_NVS_NOT_FOUND ||
+      (erro == ESP_OK && tamanho == sizeof(consumoDiario) && consumoDiario.volumeUl <= limiteDiario::TETO_UL);
+  }
   pausaAteUnix = preferencias.getUInt("pausa_ate", 0);
   if (pausaAteUnix != 0) {
     Serial.printf("Pausa remota salva: ate %lu (Unix)\n", static_cast<unsigned long>(pausaAteUnix));
@@ -306,6 +406,9 @@ AvaliacaoFuzzy avaliarIrrigacao(uint32_t ms, float umidade, float chuvaPct) {
     return avaliacao;
   }
 
+  if (primeiraColetaValidaUs < 0) {
+    primeiraColetaValidaUs = inicioAvaliacaoUs;
+  }
   const AmostraSolo atual{ms, umidade};
   float temperatura;
   float umidadeAr;

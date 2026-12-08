@@ -101,6 +101,9 @@ def interpretar_decisao(msg: dict, dispositivo: str) -> dict | None:
 ESTADO_PARA_ACAO = {
     "sem_estacao": ("sem_estacao", False),
     "sem_pulso": ("nao_acionar", False),
+    "bloqueio_diario": ("nao_acionar", False),
+    "espera_inicial": ("nao_acionar", False),
+    "espera_pos_pulso": ("nao_acionar", False),
     "iniciada": ("acionar", True),
     "ignorada": ("acionar", False),     # bomba ocupada ou comando manual
     "falha_timer": ("acionar", False),
@@ -129,10 +132,11 @@ def decisao_da_leitura(msg: dict, leitura: dict) -> dict | None:
     solo = leitura.get("solo_pct")
     dose = _num(irrigacao.get("volume_estimado_ml")) or 0.0
     duracao = _int(irrigacao.get("duracao_ms")) or 0
-    if not dose and intensidade:
-        dose = DOSE_MAXIMA_ML * intensidade
-    if not duracao and dose:
-        duracao = round(dose * MS_POR_ML)
+    if "dose_solicitada_ml" not in fuzzy:  # Compatibilidade com mensagens antigas.
+        if not dose and intensidade:
+            dose = DOSE_MAXIMA_ML * intensidade
+        if not duracao and dose:
+            duracao = round(dose * MS_POR_ML)
     return {
         "dispositivo": leitura["dispositivo"],
         "ts": leitura["ts"],

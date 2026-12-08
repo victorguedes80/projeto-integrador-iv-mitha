@@ -18,7 +18,7 @@ RAIZ_PROJETO = Path(__file__).resolve().parents[2]
 def main() -> None:
     """Altere somente ``linha_eventos`` para escolher a linha."""
     ano = 2024
-    linha_eventos = 3
+    linha_eventos = 4
     timezone = "UTC"
 
     arquivo_solo = RAIZ_PROJETO / "data" / "raw" / str(ano) / f"soil{ano}.csv"

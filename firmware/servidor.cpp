@@ -366,6 +366,9 @@ const char* nomeEstadoIrrigacao(EstadoIrrigacao estado) {
     case EstadoIrrigacao::Ignorada: return "ignorada";
     case EstadoIrrigacao::FalhaTimer: return "falha_timer";
     case EstadoIrrigacao::Pausada: return "pausada";
+    case EstadoIrrigacao::BloqueioDiario: return "bloqueio_diario";
+    case EstadoIrrigacao::EsperaInicial: return "espera_inicial";
+    case EstadoIrrigacao::EsperaPosPulso: return "espera_pos_pulso";
     case EstadoIrrigacao::Chuva: return "chuva";
   }
   return "desconhecido";
@@ -382,11 +385,13 @@ void adicionarFuzzy(JsonDocument& doc, const AvaliacaoFuzzy& avaliacao) {
   if (avaliacao.baseline) {
     fuzzy["umidade_projetada_pct"] = nullptr;
     fuzzy["dpv_kpa"] = nullptr;
+    fuzzy["dose_solicitada_ml"] = nullptr;
     fuzzy["centroide"] = nullptr;
     fuzzy["intensidade"] = nullptr;
   } else {
     fuzzy["umidade_projetada_pct"] = avaliacao.umidadeProjetada;
     fuzzy["dpv_kpa"] = avaliacao.dpvKpa;
+    fuzzy["dose_solicitada_ml"] = avaliacao.doseSolicitadaMl;
     fuzzy["centroide"] = avaliacao.centroide;
     fuzzy["intensidade"] = avaliacao.intensidade;
   }

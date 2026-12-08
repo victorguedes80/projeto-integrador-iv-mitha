@@ -4,8 +4,7 @@ O teste manual está ativo em `firmware/` e também está disponível no [sketch
 
 ## Comandos do Monitor Serial
 
-- `B<n>` liga a bomba por `n` segundos, com limite de 10 segundos. `B3` e `B5` pedem 3 e 5 segundos, respectivamente.
-- `BM<n>` liga a bomba por `n` milissegundos, com o mesmo limite de 10 segundos. Para o ensaio no copo, envie um comando por vez: `BM100`, `BM150`, `BM200`, `BM300`, `BM500`, `BM670` e `BM1000`.
+- `B<n>` solicita segundos e `BM<n>` solicita milissegundos. Por exemplo, `B1` solicita 14 mL e `BM500` solicita 4 mL pela curva medida.
 - `B0` desliga a bomba imediatamente, inclusive durante um pulso automático. O prefixo `b` minúsculo também é aceito.
 - Use o Monitor Serial a 115200 baud com final de linha configurado para nova linha. O ajuste de hora pelo Serial permanece disponível.
 
@@ -13,7 +12,9 @@ Para medir apenas os pulsos manuais, configure `FUZZY_ATIVO = false` em [control
 
 ## Estimativa de volume
 
-A [curva da bomba](calibracao_bomba.h) interpola as pesagens para pulsos de 300 a 3.000 ms. Por exemplo, `BM1500` deve mostrar **23,00 mL estimados** no Serial. No ensaio de verificação, cinco disparos entregaram de 22 a 23 mL, com média de 22,8 mL. Comandos manuais fora da faixa continuam disponíveis e o Serial informa que o pulso está fora da faixa calibrada.
+A [curva da bomba](calibracao_bomba.h) interpola as pesagens para pulsos de 300 a 3.000 ms. Por exemplo, `BM1500` deve mostrar **23,00 mL estimados** no Serial. No ensaio de verificação, cinco disparos entregaram de 22 a 23 mL, com média de 22,8 mL. O limite de segurança é **50 mL estimados por dia**, compartilhado por comandos manuais, fuzzy e baseline. O saldo volta a 50 mL às 00h de Fortaleza. Um pulso que exceda o saldo, saia da curva medida ou possa atravessar a meia-noite é recusado por inteiro. Um pedido menor ainda pode usar o saldo disponível.
+
+O firmware grava a reserva em flash antes de ligar a bomba, arredondando o volume para cima ao microlitro. A reserva integral permanece contabilizada se o pulso for interrompido, faltar energia ou o temporizador falhar depois da gravação. Sem hora válida ou sem acesso ao registro de consumo, o acionamento fica bloqueado. O comando `B0` continua disponível.
 
 ## Timer de desligamento
 
@@ -26,7 +27,7 @@ A [curva da bomba](calibracao_bomba.h) interpola as pesagens para pulsos de 300 
 - `escreverBomba()` aplicava essa polaridade ao GPIO. A inicialização escrevia o nível de desligado antes de configurar o pino como saída.
 - `ligarBomba()` acionava o relé, limitava a duração e programava o desligamento.
 
-O Fuzzy DPV é avaliado junto com a coleta dos sensores, após dois intervalos de histórico. Com `INTERVALO_COLETA_MIN = 1`, a primeira decisão sai após 2 minutos e as próximas saem a cada minuto. Com `10`, a primeira sai após 20 minutos e as próximas a cada 10 minutos. O Monitor Serial informa a dose, o tempo e a ação executada. Um comando manual substitui o pulso em andamento e tem prioridade sobre a avaliação em curso. Depois de `B0`, a irrigação automática pode voltar na próxima avaliação.
+O Fuzzy DPV é avaliado junto com a coleta dos sensores, após dois intervalos de histórico. Com `INTERVALO_COLETA_MIN = 1`, a primeira decisão sai após 2 minutos e as próximas saem a cada minuto. Com `10`, a primeira sai após 20 minutos e as próximas a cada 10 minutos. O Monitor Serial informa a dose, o tempo e a ação executada. Um comando manual substitui o pulso em andamento e tem prioridade sobre a avaliação em curso. O primeiro pulso automático exige 15 minutos desde a primeira coleta válida. Cada desligamento efetivo, inclusive por `B0`, inicia outra espera de 15 minutos. A coleta continua durante as esperas. O fuzzy descarta doses abaixo de 4 mL e converte as demais pela curva medida da bomba (4 mL correspondem a 500 ms).
 
 ## Diff da remoção
 

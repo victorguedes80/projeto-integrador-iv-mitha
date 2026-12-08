@@ -48,7 +48,7 @@ void lerComandosSerial() {
         char* fim;
         const unsigned long valor = strtoul(duracao, &fim, 10);
         if (*duracao < '0' || *duracao > '9' || *fim != '\0') {
-          Serial.println("Comando invalido. Use B3 (s), BM150 (ms) ou B0.");
+          Serial.println("Comando invalido. Use B1 (s), BM500 (ms) ou B0.");
         } else {
           const unsigned long ms = emMilissegundos ? valor : min(valor, ULONG_MAX / 1000UL) * 1000UL;
           ligarBomba(ms);
@@ -110,7 +110,7 @@ void setup() {
     Serial.println("Serial no loop: comandos podem esperar pela rede.");
   }
 
-  Serial.println("Bomba manual: B3 liga por 3 s, BM150 liga por 150 ms, B0 desliga");
+  Serial.println("Bomba manual: B1 liga por 1 s, BM500 liga por 500 ms, B0 desliga");
   Serial.printf("Coleta a cada %lu min; Fuzzy DPV %s.\n",
                 static_cast<unsigned long>(INTERVALO_COLETA_MIN),
                 FUZZY_ATIVO ? "ativo" : "desativado");

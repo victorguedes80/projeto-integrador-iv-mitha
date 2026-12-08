@@ -8,7 +8,7 @@ constexpr uint32_t INTERVALO_COLETA_MS = INTERVALO_COLETA_MIN * 60UL * 1000;
 constexpr uint32_t JANELA_TENDENCIA_MIN = 2 * INTERVALO_COLETA_MIN;
 
 // Use false para desativar o Fuzzy DPV durante o teste manual da bomba.
-constexpr bool FUZZY_ATIVO = false;
+constexpr bool FUZZY_ATIVO = true;
 
 // Bloqueio por chuva para os dois controladores automaticos.
 constexpr bool BLOQUEAR_IRRIGACAO_COM_CHUVA = true;
@@ -26,7 +26,7 @@ void verificarBomba();
 void definirPausa(uint32_t ateUnix);
 
 enum class EstadoIrrigacao : uint8_t {
-  NaoAvaliada, SemPulso, Iniciada, Ignorada, FalhaTimer, Pausada, Chuva
+  NaoAvaliada, SemPulso, Iniciada, Ignorada, FalhaTimer, Pausada, Chuva, EsperaInicial, EsperaPosPulso, BloqueioDiario
 };
 
 struct AvaliacaoFuzzy {
@@ -34,8 +34,9 @@ struct AvaliacaoFuzzy {
   bool baseline = false;
   float umidadeProjetada = 0;
   float dpvKpa = 0;
-  float centroide = 0;
-  float intensidade = 0;  // 0 a 1, depois de descontar o limiar nulo.
+  float doseSolicitadaMl = 0;
+  float centroide = 0;  // Centroide normalizado para a telemetria legada.
+  float intensidade = 0;  // 0 a 1, zero para doses abaixo do mínimo automático.
   uint32_t duracaoMs = 0;
   float volumeEstimadoMl = 0;
   uint32_t pausaAte = 0;       // pausa remota em vigor na coleta (0 = nenhuma)

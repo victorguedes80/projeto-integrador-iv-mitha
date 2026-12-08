@@ -4,11 +4,10 @@
 #include <cmath>
 
 namespace {
-enum Saida { NULA, BAIXA, MODERADA, ALTA, MUITO_ALTA, TOTAL_SAIDAS };
-
-constexpr double PASSO_SAIDA = 0.25;
-constexpr double LIMIAR_NULO = 0.125;
-constexpr int PONTOS_SAIDA = 101;
+enum Saida { NULA, CURTA, LONGA, TOTAL_SAIDAS };
+constexpr double PICO_CURTA = 10.43;
+constexpr double PICO_LONGA = 15.71;
+constexpr double MEIA_LARGURA = PICO_LONGA - PICO_CURTA;
 
 double limitarUnidade(double valor) {
   return std::max(0.0, std::min(1.0, valor));
@@ -24,33 +23,28 @@ void calcularPertinencias(double valor, double baixo, double medio, double alto,
 }
 
 double pertinenciaAgregada(double x, const double (&cortes)[TOTAL_SAIDAS]) {
-  double agregada = 0.0;
-  for (int i = 0; i < TOTAL_SAIDAS; ++i) {
-    const double pertinencia = 1.0 - std::abs(x - i * PASSO_SAIDA) / PASSO_SAIDA;
-    agregada = std::max(agregada, std::min(cortes[i], pertinencia));
-  }
-  return agregada;
+  const double nula = limitarUnidade((4.0 - x) / 2.0);
+  const double curta = limitarUnidade(1.0 - std::abs(x - PICO_CURTA) / MEIA_LARGURA);
+  const double longa = limitarUnidade(1.0 - std::abs(x - PICO_LONGA) / MEIA_LARGURA);
+  return std::max({std::min(cortes[NULA], nula), std::min(cortes[CURTA], curta),
+                   std::min(cortes[LONGA], longa)});
 }
 
 double calcularCentroide(const double (&cortes)[TOTAL_SAIDAS]) {
-  // Mesma malha do scikit-fuzzy, acrescida das interseções com cada corte.
-  double pontos[PONTOS_SAIDA + 2 * TOTAL_SAIDAS];
-  int total = 0;
-  for (int i = 0; i < PONTOS_SAIDA; ++i) {
-    pontos[total++] = static_cast<double>(i) / (PONTOS_SAIDA - 1);
-  }
-  for (int i = 0; i < TOTAL_SAIDAS; ++i) {
-    if (cortes[i] > 0.0 && cortes[i] < 1.0) {
-      const double pico = i * PASSO_SAIDA;
-      const double largura = (1.0 - cortes[i]) * PASSO_SAIDA;
-      if (i != NULA) {
-        pontos[total++] = pico - largura;
-      }
-      if (i != MUITO_ALTA) {
-        pontos[total++] = pico + largura;
-      }
-    }
-  }
+  // Na sobreposição, o envelope também pode trocar de ramo onde a rampa
+  // de um triângulo cruza o patamar recortado do outro.
+  double pontos[] = {
+    0.0, 4.0 - 2.0 * cortes[NULA], 4.0,
+    PICO_CURTA - MEIA_LARGURA, PICO_CURTA, PICO_LONGA, DOSE_MAXIMA_FUZZY_ML,
+    PICO_CURTA - MEIA_LARGURA * (1.0 - cortes[CURTA]),
+    PICO_LONGA + MEIA_LARGURA * (1.0 - cortes[LONGA]),
+    PICO_CURTA + MEIA_LARGURA * cortes[CURTA],
+    PICO_CURTA + MEIA_LARGURA * cortes[LONGA],
+    PICO_LONGA - MEIA_LARGURA * cortes[CURTA],
+    PICO_LONGA - MEIA_LARGURA * cortes[LONGA],
+    (PICO_CURTA + PICO_LONGA) / 2.0,
+  };
+  constexpr int total = sizeof(pontos) / sizeof(pontos[0]);
   std::sort(pontos, pontos + total);
 
   double area = 0.0;
@@ -73,19 +67,19 @@ double calcularDpv(double temperaturaC, double umidadeAr) {
   return saturacao * (1.0 - umidadeAr / 100.0);
 }
 
-DecisaoFuzzy calcularFuzzyDpv(double umidadeProjetada, double dpvKpa) {
+double calcularFuzzyDpv(double umidadeProjetada, double dpvKpa) {
   if (!std::isfinite(umidadeProjetada) || !std::isfinite(dpvKpa)) {
-    return {0.0, 0.0};
+    return 0.0;
   }
 
-  // Mesmas funções de pertinência e regras de src/scripts/controladores.py.
+  // Percentis da Linha 4 para o vaso.
   double solo[3];
   double dpv[3];
-  calcularPertinencias(umidadeProjetada, 20.17, 22.79, 25.44, solo);
-  calcularPertinencias(dpvKpa, 0.45, 1.07, 2.24, dpv);
+  calcularPertinencias(umidadeProjetada, 18.385, 20.02, 24.25, solo);
+  calcularPertinencias(dpvKpa, 0.44, 1.08, 2.23, dpv);
   constexpr Saida regras[3][3] = {
-    {MODERADA, ALTA, MUITO_ALTA},
-    {NULA, BAIXA, MODERADA},
+    {CURTA, LONGA, LONGA},
+    {NULA, CURTA, CURTA},
     {NULA, NULA, NULA},
   };
 
@@ -97,7 +91,5 @@ DecisaoFuzzy calcularFuzzyDpv(double umidadeProjetada, double dpvKpa) {
     }
   }
 
-  const double centroide = calcularCentroide(cortes);
-  const double intensidade = limitarUnidade((centroide - LIMIAR_NULO) / (1.0 - LIMIAR_NULO));
-  return {centroide, intensidade};
+  return calcularCentroide(cortes);
 }
