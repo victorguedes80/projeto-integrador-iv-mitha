@@ -117,8 +117,7 @@ def checar_efeito() -> None:
                    f"({pct(antes)}% → {pct(depois)}%{pulsos}).",
                    decisao_id=d["id"], repetir_apos=None)
         else:
-            emitir(disp, "concluida",
-                   f"{regras.formatar_dose(total)}{pulsos} · solo em {depois:.0f}%.", decisao_id=d["id"], repetir_apos=None)
+            pass  # rega com efeito: não gera alerta
 
 
 def iniciar_verificador(parar: threading.Event, intervalo_s: int = 60) -> threading.Thread:
