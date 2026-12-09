@@ -29,9 +29,13 @@ const char* MQTT_PASS = MQTT_PASS_S;
 
 const char* MQTT_CLIENT_ID = "esp32-irrigacao-01";
 constexpr char MQTT_TOPIC[] = "irrigacao/esp32-01/dados";
-// Comandos do app (via backend), publicados com retain: {"pausa_ate": <Unix>}, 0 retoma.
+// Comandos do app (via backend):
+//   {"pausa_ate": <Unix>}  retido; 0 retoma o controle automatico.
+//   {"irrigar_ml": <mL>, "emitido": <Unix>}  nao retido; irrigacao manual na hora.
 constexpr char MQTT_TOPIC_COMANDO[] = "irrigacao/esp32-01/comando";
-constexpr uint16_t BUFFER_JSON = 768;
+// Pedido de irrigacao manual vale por este tempo depois de emitido pelo servidor.
+constexpr uint32_t IRRIGAR_VALIDADE_S = 120;
+constexpr uint16_t BUFFER_JSON = 896;
 constexpr uint16_t BUFFER_MQTT = BUFFER_JSON + MQTT_MAX_HEADER_SIZE + 2 + sizeof(MQTT_TOPIC) - 1;
 
 WiFiClientSecure mqttWifi;
@@ -350,9 +354,21 @@ void aoReceberMQTT(char* topico, uint8_t* payload, unsigned int tamanho) {
     Serial.println("Comando MQTT invalido (JSON)");
     return;
   }
+  JsonVariant irrigar = doc["irrigar_ml"];
+  if (irrigar.is<float>()) {
+    // Um pedido atrasado (rede lenta, reconexao) nao deve regar fora de hora.
+    const uint32_t emitido = doc["emitido"] | 0u;
+    const uint32_t agora = obterUnix();
+    if (emitido == 0 || agora == 0 || agora > emitido + IRRIGAR_VALIDADE_S || emitido > agora + IRRIGAR_VALIDADE_S) {
+      Serial.println("Irrigacao pelo app ignorada: pedido expirado ou sem hora valida");
+      return;
+    }
+    irrigarManual(irrigar.as<float>());
+    return;
+  }
   JsonVariant pausa = doc["pausa_ate"];
   if (!pausa.is<uint32_t>()) {
-    Serial.println("Comando MQTT sem pausa_ate valido");
+    Serial.println("Comando MQTT sem pausa_ate nem irrigar_ml validos");
     return;
   }
   definirPausa(pausa.as<uint32_t>());
@@ -470,6 +486,15 @@ bool publicarMQTT(Registro& r) {
   // Bloqueios em vigor na coleta (o backend confirma a pausa pedida pelo app)
   doc["controle"]["pausa_ate"] = r.fuzzy.pausaAte;
   doc["controle"]["bloqueio_chuva"] = r.fuzzy.bloqueioChuva;
+
+  // Irrigacao manual pedida pelo app desde a leitura anterior
+  if (r.fuzzy.manual.ts != 0) {
+    JsonObject manual = doc["manual"].to<JsonObject>();
+    manual["ts"] = r.fuzzy.manual.ts;
+    manual["dose_ml"] = roundf(r.fuzzy.manual.doseMl * 10.0f) / 10.0f;
+    manual["duracao_ms"] = r.fuzzy.manual.duracaoMs;
+    manual["estado"] = r.fuzzy.manual.estado;
+  }
 
   // Indica que o horario foi calculado depois
   // (leitura feita sem NTP)

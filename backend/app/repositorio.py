@@ -104,7 +104,7 @@ def leituras_no_momento(em: datetime) -> dict | None:
 
 def irrigacoes(inicio: datetime, fim: datetime) -> list[dict]:
     return db.todos(
-        """SELECT id, ts, classe, intensidade, dose_ml, duracao_ms, solo_projetado, dpv_kpa, sem_efeito
+        """SELECT id, ts, acao, classe, intensidade, dose_ml, duracao_ms, solo_projetado, dpv_kpa, sem_efeito
            FROM decisoes WHERE acionou AND ts >= %(inicio)s AND ts < %(fim)s ORDER BY ts DESC""",
         {"inicio": inicio, "fim": fim},
     )

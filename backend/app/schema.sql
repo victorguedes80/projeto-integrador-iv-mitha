@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS decisoes (
     dispositivo       TEXT        NOT NULL,
     ts                TIMESTAMPTZ NOT NULL,
     recebido_em       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    acao              TEXT        NOT NULL,        -- acionar | nao_acionar | sem_estacao | aguardando_historico | pausada | chuva
+    acao              TEXT        NOT NULL,        -- acionar | nao_acionar | sem_estacao | aguardando_historico | pausada | chuva | manual
     classe            TEXT,                        -- nula | baixa | moderada | alta | muito_alta
     solo_pct          REAL,
     solo_projetado    REAL,

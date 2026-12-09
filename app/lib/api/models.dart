@@ -47,35 +47,30 @@ class Leitura {
       (soloAdc != null && (soloAdc! <= 0 || soloAdc! >= 4095)) ||
       (soloPct != null && (soloPct! < 0 || soloPct! > 100));
 
-  /// Estado do solo pela umidade volumétrica: o conjunto do Fuzzy DPV com maior
-  /// pertinência (seco, moderado ou úmido) e "Encharcado" a partir da saturação
-  /// medida na calibração (50%).
-  String? get estadoSolo => soloPct == null ? null : estadoDoSolo(soloPct!);
-  bool get soloEncharcado => soloPct != null && soloPct! >= limiteEncharcado;
-
   /// O sensor de chuva mede molhamento (0–100%). Acima de 30% consideramos chuva.
   bool? get chovendo => chuvaPct == null ? null : chuvaPct! >= 30;
-}
-
-/// Saturação do solo do vaso, medida na calibração (data/calibracao/).
-const double limiteEncharcado = 50.0;
-
-/// Cruzamentos das funções de pertinência do Fuzzy DPV (seco: 20,17–22,79;
-/// moderado: 20,17–22,79–25,44; úmido: a partir de 22,79–25,44).
-const double _secoModerado = 21.48;
-const double _moderadoUmido = 24.12;
-
-String estadoDoSolo(double pct) {
-  if (pct >= limiteEncharcado) return 'Encharcado';
-  if (pct >= _moderadoUmido) return 'Úmido';
-  if (pct >= _secoModerado) return 'Moderado';
-  return 'Seco';
 }
 
 /// Duração do botão "Pausar" do Painel (o backend aceita até 48 h).
 const Duration duracaoPausaPadrao = Duration(hours: 10);
 
 /// GET /irrigacao/pausa, POST /irrigacao/pausa e POST /irrigacao/retomar.
+/// Resposta do botão "Irrigar agora".
+class PedidoIrrigacao {
+  PedidoIrrigacao({required this.enviado, required this.doseMl});
+
+  /// false se o servidor não conseguiu entregar o pedido ao broker agora.
+  final bool enviado;
+  final double doseMl;
+
+  factory PedidoIrrigacao.fromJson(Map<String, dynamic> j) =>
+      PedidoIrrigacao(enviado: j['enviado'] == true, doseMl: _num(j['dose_ml']) ?? 0);
+}
+
+/// Doses que o botão "Irrigar agora" oferece (mL). O ESP32 limita a 50 mL por dia.
+const dosesManuais = [5.0, 10.0, 15.0];
+const doseManualPadrao = 10.0;
+
 class PausaIrrigacao {
   PausaIrrigacao({required this.pausado, this.pausaAte, this.confirmado = false, this.enviado});
 
@@ -152,11 +147,15 @@ class Historico {
 /// Item de GET /irrigacoes
 class Irrigacao {
   Irrigacao({required this.id, required this.ts, required this.semEfeito, required this.rotulo,
-      this.classe, this.intensidade, this.doseMl, this.duracaoMs, this.soloProjetado, this.dpvKpa});
+      this.manual = false, this.classe, this.intensidade, this.doseMl, this.duracaoMs, this.soloProjetado,
+      this.dpvKpa});
 
   final int id;
   final DateTime ts;
   final bool semEfeito;
+
+  /// Irrigação pedida pelo botão "Irrigar agora" (não foi decisão do fuzzy).
+  final bool manual;
   final String rotulo;
   final String? classe;
   final double? intensidade, doseMl, soloProjetado, dpvKpa;
@@ -166,6 +165,7 @@ class Irrigacao {
         id: _int(j['id']) ?? 0,
         ts: _data(j['ts']) ?? DateTime.now(),
         semEfeito: j['sem_efeito'] == true || j['tipo'] == 'sem_efeito',
+        manual: j['acao'] == 'manual' || j['tipo'] == 'manual',
         rotulo: j['rotulo'] as String? ?? '',
         classe: j['classe'] as String?,
         intensidade: _num(j['intensidade']),

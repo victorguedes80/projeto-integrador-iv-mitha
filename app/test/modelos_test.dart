@@ -41,18 +41,22 @@ void main() {
       expect(l.ts.isUtc, isTrue);
     });
 
-    test('estado do solo pela umidade volumétrica', () {
+    test('umidade do solo de 0% a 100% não é defeito do sensor', () {
       Leitura com(double pct) => Leitura.fromJson({'ts': '2026-12-03T15:00:00+00:00', 'solo_pct': pct, 'solo_adc': 2000});
-      // 0% é solo muito seco, não defeito do sensor
+      // 0% é solo muito seco e acima de 50% é solo encharcado, não defeito do sensor
       expect(com(0).soloAnormal, isFalse);
-      expect(com(0).estadoSolo, 'Seco');
-      expect(com(21.4).estadoSolo, 'Seco');
-      expect(com(22.8).estadoSolo, 'Moderado');
-      expect(com(24.2).estadoSolo, 'Úmido');
-      expect(com(49.9).estadoSolo, 'Úmido');
-      expect(com(50).estadoSolo, 'Encharcado');
-      expect(com(50).soloEncharcado, isTrue);
-      expect(com(50).soloAnormal, isFalse);
+      expect(com(70).soloAnormal, isFalse);
+      expect(com(101).soloAnormal, isTrue);
+    });
+
+    test('irrigação manual na lista de irrigações', () {
+      final i = Irrigacao.fromJson({'id': 7, 'ts': '2026-12-09T16:00:00+00:00', 'acao': 'manual', 'tipo': 'manual',
+          'rotulo': 'Manual', 'dose_ml': 10, 'duracao_ms': 1000, 'sem_efeito': null});
+      expect(i.manual, isTrue);
+      expect(i.semEfeito, isFalse);
+      final p = PedidoIrrigacao.fromJson({'enviado': true, 'dose_ml': 10});
+      expect(p.enviado, isTrue);
+      expect(p.doseMl, 10);
     });
 
     test('historico', () {

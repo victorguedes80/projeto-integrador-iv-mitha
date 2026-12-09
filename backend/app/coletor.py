@@ -1,6 +1,6 @@
 """Coletor MQTT: assina irrigacao/+/dados e irrigacao/+/decisao e grava no banco.
 
-Também publica os comandos do app (pausa remota) em irrigacao/<disp>/comando.
+Também publica os comandos do app (pausa remota e irrigação manual) em irrigacao/<disp>/comando.
 """
 from __future__ import annotations
 
@@ -38,6 +38,22 @@ def publicar_pausa() -> bool:
     return ok
 
 
+def publicar_irrigacao(dose_ml: float) -> bool:
+    """Pede ao ESP32 uma irrigação manual agora (não retido: não se repete ao reconectar).
+
+    O firmware ignora pedidos com mais de 2 min, então um ESP32 offline não rega depois.
+    """
+    if _cliente is None:
+        return False
+    payload = regras.comando_irrigar(dose_ml, datetime.now(timezone.utc))
+    ok = True
+    for disp in dispositivos_alvo():
+        info = _cliente.publish(f"{config.MQTT_TOPICO_BASE}/{disp}/comando", payload, qos=1, retain=False)
+        ok = ok and info.rc == mqtt.MQTT_ERR_SUCCESS
+    log.info("Irrigação manual %s: %s", "publicada" if ok else "não enviada", payload)
+    return ok
+
+
 def processar(topico: str, payload: bytes) -> str:
     """Processa uma mensagem. Devolve um resumo (útil em testes e logs)."""
     disp = regras.dispositivo_do_topico(topico)
@@ -56,6 +72,10 @@ def processar(topico: str, payload: bytes) -> str:
         if not repo.inserir_leitura(linha):
             return "leitura repetida"
         alertas.ao_receber_leitura(linha)
+        # Irrigação manual pedida pelo app (campo "manual" da leitura).
+        manual = regras.decisao_manual(msg, disp)
+        if manual is not None:
+            repo.inserir_decisao(manual)
         # O firmware atual manda a decisão do Fuzzy junto com os dados.
         decisao = regras.decisao_da_leitura(msg, linha)
         if decisao is not None and repo.inserir_decisao(decisao) is not None:

@@ -31,6 +31,9 @@ abstract class MithaApi {
   Future<PausaIrrigacao> pausa();
   Future<PausaIrrigacao> pausarIrrigacao({Duration duracao = duracaoPausaPadrao});
   Future<PausaIrrigacao> retomarIrrigacao();
+  /// Irriga agora, sem esperar o fuzzy. Ignora a pausa e a chuva (que valem só
+  /// para a irrigação automática); o ESP32 mantém o limite diário de 50 mL.
+  Future<PedidoIrrigacao> irrigarAgora({double doseMl = doseManualPadrao});
   /// Com [inicio] e [fim], devolve só aquele trecho, com passo fino (até 1 min) para o zoom.
   Future<Historico> historico({required String sensor, required String periodo, DateTime? inicio, DateTime? fim});
   /// Leitura mais próxima de um instante (toque no gráfico do Histórico).
@@ -130,6 +133,10 @@ class HttpMithaApi implements MithaApi {
   @override
   Future<PausaIrrigacao> retomarIrrigacao() async =>
       PausaIrrigacao.fromJson(_mapa(await _req('POST', '/irrigacao/retomar')));
+
+  @override
+  Future<PedidoIrrigacao> irrigarAgora({double doseMl = doseManualPadrao}) async =>
+      PedidoIrrigacao.fromJson(_mapa(await _req('POST', '/irrigacao/manual', corpo: {'dose_ml': doseMl})));
 
   @override
   Future<Historico> historico({required String sensor, required String periodo, DateTime? inicio, DateTime? fim}) async =>

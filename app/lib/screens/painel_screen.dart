@@ -98,8 +98,8 @@ class _PainelScreenState extends State<PainelScreen> with AtualizacaoPeriodica<P
       return s[0].toUpperCase() + s.substring(1);
     }
 
-    // rotulo: estado do valor (ex.: "Úmido"), exibido antes de "há x min".
-    // atencao: destaca o card sem indicar defeito do sensor (ex.: solo encharcado).
+    // rotulo: estado do valor, exibido antes de "há x min" (nenhum card usa hoje).
+    // atencao: destaca o card sem indicar defeito do sensor.
     SensorCard sensor(String nome, String? valor, String unidade, MithaIcons icone,
             {bool anormal = false, String? rotulo, bool atencao = false}) =>
         SensorCard(
@@ -122,8 +122,9 @@ class _PainelScreenState extends State<PainelScreen> with AtualizacaoPeriodica<P
 
     final chovendo = l?.chovendo;
     final cards = [
+      // Só o valor: as faixas seco/úmido dependem do solo de cada vaso.
       sensor('Umidade do solo', l?.soloPct == null ? null : numero(l!.soloPct), '%', MithaIcons.gota,
-          anormal: l?.soloAnormal ?? false, rotulo: l?.estadoSolo, atencao: l?.soloEncharcado ?? false),
+          anormal: l?.soloAnormal ?? false),
       sensor('Chuva', chovendo == null ? null : (chovendo ? 'Sim' : 'Não'), '', MithaIcons.chuva),
       sensor('Temperatura do ar', l?.temp == null ? null : numero(l!.temp, casas: 0), '°C', MithaIcons.termometro),
       sensor('Umidade do ar', l?.ur == null ? null : numero(l!.ur, casas: 0), '%', MithaIcons.umidadeAr),

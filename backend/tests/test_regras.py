@@ -173,3 +173,32 @@ def test_status_chuva_e_decisoes_bloqueadas():
                          "irrigacao": {"estado": estado, "duracao_ms": 0, "volume_estimado_ml": 0}}}
         d = regras.decisao_da_leitura(msg, leitura)
         assert d["acao"] == estado and d["acionou"] is False
+
+
+def test_decisao_manual_iniciada():
+    msg = {"manual": {"ts": 1796832869, "dose_ml": 10.0, "duracao_ms": 1000, "estado": "iniciada"}}
+    d = regras.decisao_manual(msg, "esp32-01")
+    assert d["acao"] == "manual" and d["acionou"] is True
+    assert d["dose_ml"] == 10.0 and d["duracao_ms"] == 1000
+
+
+def test_decisao_manual_bloqueada_nao_conta_como_irrigacao():
+    msg = {"manual": {"ts": 1796832869, "dose_ml": 10.0, "duracao_ms": 0, "estado": "bloqueio_diario"}}
+    d = regras.decisao_manual(msg, "esp32-01")
+    assert d["acionou"] is False and d["dose_ml"] == 0.0
+
+
+def test_leitura_sem_manual():
+    assert regras.decisao_manual({"solo": {}}, "esp32-01") is None
+
+
+def test_comando_irrigar():
+    import json
+    from datetime import datetime, timezone
+    agora = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)
+    cmd = json.loads(regras.comando_irrigar(10, agora))
+    assert cmd == {"irrigar_ml": 10, "emitido": int(agora.timestamp())}
+
+
+def test_rotulo_manual():
+    assert regras.rotulo_fuzzy({"acao": "manual", "classe": None}) == "Manual"

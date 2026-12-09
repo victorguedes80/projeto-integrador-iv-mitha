@@ -62,6 +62,16 @@ class DemoMithaApi implements MithaApi {
   }
 
   @override
+  Future<PedidoIrrigacao> irrigarAgora({double doseMl = doseManualPadrao}) {
+    _manuais.insert(0, Irrigacao(
+        id: 100 + _manuais.length, ts: DateTime.now(), semEfeito: false, rotulo: 'Manual', manual: true,
+        doseMl: doseMl, duracaoMs: (doseMl * 80).round()));
+    return _atraso(PedidoIrrigacao(enviado: true, doseMl: doseMl));
+  }
+
+  final _manuais = <Irrigacao>[];
+
+  @override
   Future<Leitura?> ultimaLeitura() => _atraso(Leitura(
       ts: DateTime.now().subtract(const Duration(seconds: 40)), soloPct: 24.6, soloAdc: 2112, chuvaPct: 0, temp: 31, ur: 68));
 
@@ -156,8 +166,10 @@ class DemoMithaApi implements MithaApi {
           doseMl: 32.8, duracaoMs: 1787, soloProjetado: 20.1, dpvKpa: 2.40),
       Irrigacao(id: 1, ts: h(1, 5, 58), semEfeito: false, rotulo: 'Fuzzy', classe: 'moderada', intensidade: 0.48,
           doseMl: 15.7, duracaoMs: 858, soloProjetado: 21.6, dpvKpa: 1.45),
+      ..._manuais,
     ]..sort((a, b) => b.ts.compareTo(a.ts));
-    return _atraso(ListaIrrigacoes(quantidade: 9, totalMl: 142, itens: itens));
+    final extraMl = _manuais.fold<double>(0, (s, i) => s + (i.doseMl ?? 0));
+    return _atraso(ListaIrrigacoes(quantidade: 9 + _manuais.length, totalMl: 142 + extraMl, itens: itens));
   }
 
   @override

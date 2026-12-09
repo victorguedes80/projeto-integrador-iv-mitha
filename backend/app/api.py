@@ -151,6 +151,20 @@ def leitura_no_momento(em: datetime):
     return r
 
 
+class IrrigarAgora(BaseModel):
+    dose_ml: float = Field(default=10, ge=1, le=20)
+
+
+@rotas.post("/irrigacao/manual")
+def irrigar_agora(p: IrrigarAgora | None = None):
+    """Irriga agora, sem esperar o fuzzy: ignora a pausa e a chuva (só vale para o automático).
+
+    O ESP32 ainda respeita o limite diário de 50 mL e o tempo máximo do pulso.
+    """
+    dose = p.dose_ml if p else 10
+    return {"enviado": coletor.publicar_irrigacao(dose), "dose_ml": dose}
+
+
 # ---------------------------------------------------------------- Irrigações
 
 @rotas.get("/irrigacoes")
@@ -159,8 +173,9 @@ def irrigacoes(periodo: Literal["dia", "semana", "safra"] = "semana"):
     inicio = fim - PERIODOS[periodo][0]
     itens = repo.irrigacoes(inicio, fim)
     for i in itens:
-        i["tipo"] = "sem_efeito" if i["sem_efeito"] else "fuzzy"
-        i["rotulo"] = "Sem efeito" if i["sem_efeito"] else "Fuzzy"
+        manual = i.get("acao") == "manual"
+        i["tipo"] = "sem_efeito" if i["sem_efeito"] else ("manual" if manual else "fuzzy")
+        i["rotulo"] = "Sem efeito" if i["sem_efeito"] else ("Manual" if manual else "Fuzzy")
     return {
         "resumo": {"quantidade": len(itens), "total_ml": round(sum(i["dose_ml"] or 0 for i in itens), 1)},
         "itens": itens,

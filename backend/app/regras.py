@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-ACOES = {"acionar", "nao_acionar", "sem_estacao", "aguardando_historico", "pausada", "chuva"}
+ACOES = {"acionar", "nao_acionar", "sem_estacao", "aguardando_historico", "pausada", "chuva", "manual"}
 FORTALEZA = timezone(timedelta(hours=-3))
 CLASSES = {"nula", "baixa", "moderada", "alta", "muito_alta"}
 NOME_CLASSE = {"nula": "nula", "baixa": "baixa", "moderada": "moderada", "alta": "alta", "muito_alta": "muito alta"}
@@ -156,6 +156,42 @@ def decisao_da_leitura(msg: dict, leitura: dict) -> dict | None:
     }
 
 
+def decisao_manual(msg: dict, dispositivo: str) -> dict | None:
+    """Irrigação manual pedida pelo app, informada pelo firmware no campo "manual" da leitura.
+
+    Vira uma linha de decisoes com acao "manual". Só conta como irrigação (acionou)
+    quando o ESP32 de fato ligou a bomba; o bloqueio pelo limite diário fica registrado.
+    """
+    manual = msg.get("manual")
+    if not isinstance(manual, dict):
+        return None
+    ts = _ts(manual.get("ts"))
+    if ts is None:
+        return None
+    iniciada = manual.get("estado") == "iniciada"
+    return {
+        "dispositivo": dispositivo,
+        "ts": ts,
+        "acao": "manual",
+        "classe": None,
+        "solo_pct": None,
+        "solo_projetado": None,
+        "tendencia_pct_min": None,
+        "temp": None,
+        "ur": None,
+        "dpv_kpa": None,
+        "intensidade": None,
+        "dose_ml": _num(manual.get("dose_ml")) if iniciada else 0.0,
+        "duracao_ms": _int(manual.get("duracao_ms")) or 0,
+        "acionou": iniciada,
+    }
+
+
+def comando_irrigar(dose_ml: float, agora: datetime) -> str:
+    """JSON publicado (não retido) em irrigacao/<disp>/comando para irrigar na hora."""
+    return json.dumps({"irrigar_ml": round(dose_ml, 1), "emitido": int(agora.timestamp())})
+
+
 # ---------------------------------------------------------------- pausa remota
 
 def pausa_em_vigor(pausa_ate: datetime | None, agora: datetime) -> bool:
@@ -208,6 +244,8 @@ def formatar_dose(decisao: dict) -> str:
 
 def rotulo_fuzzy(decisao: dict) -> str:
     """Ex.: 'Fuzzy alta' (sem a intensidade em %, que não diz nada a quem usa o app)."""
+    if decisao.get("acao") == "manual":
+        return "Manual"
     classe = NOME_CLASSE.get(decisao.get("classe") or "", "")
     return f"Fuzzy {classe}".strip()
 
@@ -254,7 +292,7 @@ def calcular_status(
         return {"estado": "sem_dados_clima", "titulo": "Sem dados do clima",
                 "descricao": "Open-Meteo indisponível · sem DPV, o fuzzy não aciona a bomba"}
 
-    if ultima_decisao["acao"] == "acionar" and ultima_decisao.get("acionou") and idade <= timedelta(minutes=max(intervalo_fuzzy_min, 10)):
+    if ultima_decisao["acao"] in ("acionar", "manual") and ultima_decisao.get("acionou") and idade <= timedelta(minutes=max(intervalo_fuzzy_min, 10)):
         hora = ultima_decisao["ts"].astimezone(FORTALEZA).strftime("%H:%M")
         return {"estado": "irrigando", "titulo": "Irrigação feita agora",
                 "descricao": f"Às {hora} · {rotulo_fuzzy(ultima_decisao)} · {formatar_dose(ultima_decisao)}"}

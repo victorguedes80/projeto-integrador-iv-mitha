@@ -331,6 +331,31 @@ void ligarBomba(unsigned long duracaoMs) {
   }
 }
 
+// Lida e escrita so na tarefa do loop (callback MQTT e coletas).
+IrrigacaoManual manualPendente;
+
+void irrigarManual(float doseMl) {
+  const unsigned long duracaoMs = calibracaoBomba::calcularDuracaoMs(doseMl);
+  ResultadoPulso resultado = ResultadoPulso::ForaDaCurva;
+  if (duracaoMs > 0) {
+    resultado = acionarBomba(duracaoMs, false, 0);
+  }
+  manualPendente.ts = obterUnix();
+  manualPendente.doseMl = doseMl;
+  manualPendente.duracaoMs = resultado == ResultadoPulso::Ligado ? std::min(duracaoMs, BOMBA_MAX_MS) : 0;
+  if (resultado == ResultadoPulso::Ligado) {
+    manualPendente.estado = "iniciada";
+    Serial.printf("Bomba LIGADA (app) por %lu ms | Dose pedida: %.1f mL\n",
+                  static_cast<unsigned long>(manualPendente.duracaoMs), doseMl);
+  } else if (const char* motivo = motivoBloqueioDiario(resultado)) {
+    manualPendente.estado = "bloqueio_diario";
+    Serial.printf("Irrigacao pelo app bloqueada: %s\n", motivo);
+  } else {
+    manualPendente.estado = "falha";
+    Serial.println("Irrigacao pelo app falhou (temporizador)");
+  }
+}
+
 void verificarBomba() {
   if (mutexBomba == nullptr) {
     return;
@@ -400,6 +425,8 @@ AvaliacaoFuzzy avaliarIrrigacao(uint32_t ms, float umidade, float chuvaPct) {
   AvaliacaoFuzzy avaliacao;
   avaliacao.pausaAte = pausada ? pausaAteUnix : 0;
   avaliacao.bloqueioChuva = chuva;
+  avaliacao.manual = manualPendente;
+  manualPendente = IrrigacaoManual{};
   if (!std::isfinite(umidade) || umidade < 0.0f || umidade > 100.0f) {
     baselineAberto = false;
     Serial.println("Irrigacao | Sem leitura valida do solo | Sem pulso automatico");
