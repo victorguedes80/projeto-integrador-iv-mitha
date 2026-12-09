@@ -122,6 +122,9 @@ void main() {
     expect(p.enviado, isTrue);
     final ativa = PausaIrrigacao.fromJson({'pausado': false, 'pausa_ate': null, 'confirmado': true});
     expect(ativa.pausaAte, isNull);
+    expect(ativa.limiteDiarioMl, 60); // backend anterior
+    expect(PausaIrrigacao.fromJson({'limite_diario_ml': null}).limiteDiarioMl, isNull);
+    expect(PausaIrrigacao.fromJson({'limite_diario_ml': 25}).limiteDiarioMl, 25);
     expect(ativa.enviado, isNull);
     expect(SystemState.fromApi('pausado'), SystemState.pausado);
     expect(SystemState.fromApi('chuva'), SystemState.chuva);
@@ -130,8 +133,12 @@ void main() {
   test('modo demonstração pausa e retoma', () async {
     final api = DemoMithaApi();
     expect((await api.pausa()).pausado, isFalse);
+    expect((await api.definirLimiteDiario(25)).limiteDiarioMl, 25);
     final p = await api.pausarIrrigacao();
     expect(p.pausado, isTrue);
+    expect(p.limiteDiarioMl, 25);
+    expect((await api.definirLimiteDiario(null)).pausado, isTrue);
+    expect((await api.pausa()).limiteDiarioMl, isNull);
     expect(p.pausaAte!.difference(DateTime.now()).inMinutes, closeTo(600, 1));
     expect((await api.status()).estado, 'pausado');
     expect((await api.retomarIrrigacao()).pausado, isFalse);

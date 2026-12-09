@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
+from threading import Lock
 
 import paho.mqtt.client as mqtt
 
@@ -14,6 +15,7 @@ from . import alertas, config, regras, repositorio as repo
 
 log = logging.getLogger("mitha.coletor")
 
+_publicacao_controle = Lock()
 _cliente: mqtt.Client | None = None
 
 
@@ -21,20 +23,21 @@ def dispositivos_alvo() -> list[str]:
     return repo.dispositivos() or [config.DISPOSITIVO_PADRAO]
 
 
-def publicar_pausa() -> bool:
-    """Publica (retido) o estado da pausa salvo no banco para cada ESP32.
+def publicar_controle() -> bool:
+    """Publica (retido) a pausa e o limite diário salvos no banco para cada ESP32.
 
     Retido: o ESP32 recebe o comando ao (re)conectar, mesmo se estava offline.
     Devolve False se o broker não aceitou agora (é reenviado ao reconectar).
     """
     if _cliente is None:
         return False
-    payload = regras.comando_pausa(repo.obter_pausa(), datetime.now(timezone.utc))
-    ok = True
-    for disp in dispositivos_alvo():
-        info = _cliente.publish(f"{config.MQTT_TOPICO_BASE}/{disp}/comando", payload, qos=1, retain=True)
-        ok = ok and info.rc == mqtt.MQTT_ERR_SUCCESS
-    log.info("Comando de pausa %s: %s", "publicado" if ok else "pendente", payload)
+    with _publicacao_controle:
+        payload = regras.comando_controle(repo.obter_pausa(), datetime.now(timezone.utc), repo.obter_limite_diario())
+        ok = True
+        for disp in dispositivos_alvo():
+            info = _cliente.publish(f"{config.MQTT_TOPICO_BASE}/{disp}/comando", payload, qos=1, retain=True)
+            ok = ok and info.rc == mqtt.MQTT_ERR_SUCCESS
+    log.info("Comando de controle %s: %s", "publicado" if ok else "pendente", payload)
     return ok
 
 
@@ -102,9 +105,9 @@ def _ao_conectar(client, userdata, flags, reason_code, properties):
         client.subscribe([(f"{base}/+/dados", 1), (f"{base}/+/decisao", 1)])
         log.info("Conectado ao broker %s:%s", config.MQTT_HOST, config.MQTT_PORT)
         try:
-            publicar_pausa()  # garante que o retido no broker bate com o banco
+            publicar_controle()  # garante que o retido no broker bate com o banco
         except Exception:  # noqa: BLE001
-            log.exception("Erro ao republicar a pausa")
+            log.exception("Erro ao republicar a pausa e o limite diário")
     else:
         log.error("Falha ao conectar no broker: %s", reason_code)
 
@@ -127,6 +130,6 @@ def iniciar() -> mqtt.Client:
     client.on_message = _ao_receber
     client.reconnect_delay_set(min_delay=1, max_delay=60)
     client.connect_async(config.MQTT_HOST, config.MQTT_PORT, keepalive=60)
-    client.loop_start()  # roda em thread própria e reconecta sozinho
     _cliente = client
+    client.loop_start()  # roda em thread própria e reconecta sozinho
     return client

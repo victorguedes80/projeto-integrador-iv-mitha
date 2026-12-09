@@ -230,6 +230,17 @@ def salvar_config(chave: str, valor: str) -> None:
     )
 
 
+def obter_limite_diario() -> int | None:
+    valor = obter_config("limite_diario_ml")
+    if valor is None:
+        return 60  # padrão nas instalações anteriores
+    return int(valor) if valor else None
+
+
+def salvar_limite_diario(limite_ml: int | None) -> None:
+    salvar_config("limite_diario_ml", "" if limite_ml is None else str(limite_ml))
+
+
 def obter_pausa() -> datetime | None:
     """Fim da pausa remota pedida pelo app (None = fuzzy ativo)."""
     valor = obter_config("pausa_ate")

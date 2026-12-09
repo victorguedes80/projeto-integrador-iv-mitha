@@ -198,10 +198,10 @@ def pausa_em_vigor(pausa_ate: datetime | None, agora: datetime) -> bool:
     return pausa_ate is not None and pausa_ate > agora
 
 
-def comando_pausa(pausa_ate: datetime | None, agora: datetime) -> str:
+def comando_controle(pausa_ate: datetime | None, agora: datetime, limite_ml: int | None) -> str:
     """JSON publicado (retido) em irrigacao/<disp>/comando. pausa_ate 0 = fuzzy ativo."""
     ate = int(pausa_ate.timestamp()) if pausa_em_vigor(pausa_ate, agora) else 0
-    return json.dumps({"pausa_ate": ate})
+    return json.dumps({"pausa_ate": ate, "limite_diario_ml": limite_ml})
 
 
 def pausa_confirmada(pausa_ate: datetime | None, leitura: dict | None, agora: datetime) -> bool:

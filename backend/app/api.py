@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -55,6 +55,7 @@ def _estado_pausa(enviado: bool | None = None) -> dict:
     pausa_ate = repo.obter_pausa()
     pausado = regras.pausa_em_vigor(pausa_ate, momento)
     r = {"pausado": pausado, "pausa_ate": pausa_ate if pausado else None,
+         "limite_diario_ml": repo.obter_limite_diario(),
          "confirmado": regras.pausa_confirmada(pausa_ate, repo.ultima_recebida(), momento)}
     if enviado is not None:
         r["enviado"] = enviado
@@ -63,6 +64,16 @@ def _estado_pausa(enviado: bool | None = None) -> dict:
 
 class Pausa(BaseModel):
     horas: float = Field(default=10, gt=0, le=48)
+
+
+class LimiteDiario(BaseModel):
+    limite_diario_ml: Annotated[int, Field(strict=True, gt=0, le=4294967)] | None = Field(...)
+
+
+@rotas.put("/irrigacao/limite-diario")
+def definir_limite_diario(p: LimiteDiario):
+    repo.salvar_limite_diario(p.limite_diario_ml)
+    return _estado_pausa(coletor.publicar_controle())
 
 
 @rotas.get("/irrigacao/pausa")
@@ -75,14 +86,14 @@ def pausar(p: Pausa | None = None):
     """Pausa a irrigação automática por `horas` (padrão 10 h) a partir de agora."""
     horas = p.horas if p else 10
     repo.salvar_pausa(agora() + timedelta(hours=horas))
-    return _estado_pausa(coletor.publicar_pausa())
+    return _estado_pausa(coletor.publicar_controle())
 
 
 @rotas.post("/irrigacao/retomar")
 def retomar():
     """Encerra a pausa: o fuzzy volta a decidir na próxima coleta."""
     repo.salvar_pausa(None)
-    return _estado_pausa(coletor.publicar_pausa())
+    return _estado_pausa(coletor.publicar_controle())
 
 
 @rotas.get("/leituras/ultima")
@@ -159,7 +170,7 @@ class IrrigarAgora(BaseModel):
 def irrigar_agora(p: IrrigarAgora | None = None):
     """Irriga agora, sem esperar o fuzzy: ignora a pausa e a chuva (só vale para o automático).
 
-    O ESP32 ainda respeita o limite diário de 60 mL e o tempo máximo do pulso.
+    O ESP32 ainda respeita o limite diário configurado e o tempo máximo do pulso.
     """
     dose = p.dose_ml if p else 10
     return {"enviado": coletor.publicar_irrigacao(dose), "dose_ml": dose}

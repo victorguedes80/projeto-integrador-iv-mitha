@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 from app import regras
@@ -133,10 +134,11 @@ def test_interpretar_dados_com_controle():
     assert antigo["pausa_ate"] is None and antigo["bloqueio_chuva"] is None
 
 
-def test_comando_pausa():
-    assert regras.comando_pausa(AGORA + timedelta(hours=10), AGORA) == f'{{"pausa_ate": {TS + 36000}}}'
-    assert regras.comando_pausa(None, AGORA) == '{"pausa_ate": 0}'
-    assert regras.comando_pausa(AGORA - timedelta(minutes=1), AGORA) == '{"pausa_ate": 0}'  # vencida
+def test_comando_controle():
+    comando = regras.comando_controle(AGORA + timedelta(hours=10), AGORA, 25)
+    assert json.loads(comando) == {"pausa_ate": TS + 36000, "limite_diario_ml": 25}
+    assert json.loads(regras.comando_controle(None, AGORA, None)) == {"pausa_ate": 0, "limite_diario_ml": None}
+    assert json.loads(regras.comando_controle(AGORA - timedelta(minutes=1), AGORA, 60))["pausa_ate"] == 0
 
 
 def test_pausa_confirmada():
@@ -193,7 +195,6 @@ def test_leitura_sem_manual():
 
 
 def test_comando_irrigar():
-    import json
     from datetime import datetime, timezone
     agora = datetime(2026, 12, 9, 16, 0, tzinfo=timezone.utc)
     cmd = json.loads(regras.comando_irrigar(10, agora))

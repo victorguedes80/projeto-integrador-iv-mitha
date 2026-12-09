@@ -5,7 +5,8 @@
 #include "calibracao_bomba.h"
 
 namespace limiteDiario {
-constexpr uint32_t TETO_UL = 60000;  // 60 mL por dia
+constexpr uint32_t TETO_UL = 60000;  // padrão de fábrica
+constexpr uint32_t TETO_PADRAO_ML = TETO_UL / 1000;
 constexpr uint32_t SEGUNDOS_DIA = 86400;
 constexpr uint32_t DESLOCAMENTO_FORTALEZA = 3 * 3600;
 
@@ -17,7 +18,7 @@ struct Consumo {
 enum class Estado { Permitido, SemSaldo, SemHora, ForaDaCurva, Virada };
 
 inline Estado calcularReserva(uint32_t unixUtc, unsigned long duracaoMs,
-                              Consumo anterior, Consumo& reserva) {
+                              Consumo anterior, Consumo& reserva, uint32_t tetoMl = TETO_PADRAO_ML) {
   if (unixUtc < DESLOCAMENTO_FORTALEZA) {
     return Estado::SemHora;
   }
@@ -32,7 +33,8 @@ inline Estado calcularReserva(uint32_t unixUtc, unsigned long duracaoMs,
   }
   const uint32_t usado = dia == anterior.dia ? anterior.volumeUl : 0;
   const uint32_t pulso = static_cast<uint32_t>(std::ceil(volumeMl * 1000));
-  if (pulso > TETO_UL - usado) {
+  const uint64_t total = static_cast<uint64_t>(usado) + pulso;
+  if (total > UINT32_MAX || (tetoMl != 0 && total > static_cast<uint64_t>(tetoMl) * 1000)) {
     return Estado::SemSaldo;
   }
   // O relógio informa segundos inteiros. Só admitir pulsos que cabem hoje.

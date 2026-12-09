@@ -30,7 +30,7 @@ const char* MQTT_PASS = MQTT_PASS_S;
 const char* MQTT_CLIENT_ID = "esp32-irrigacao-01";
 constexpr char MQTT_TOPIC[] = "irrigacao/esp32-01/dados";
 // Comandos do app (via backend):
-//   {"pausa_ate": <Unix>}  retido; 0 retoma o controle automatico.
+//   {"pausa_ate": <Unix>, "limite_diario_ml": <mL ou null>}  retido; 0 retoma o controle automatico.
 //   {"irrigar_ml": <mL>, "emitido": <Unix>}  nao retido; irrigacao manual na hora.
 constexpr char MQTT_TOPIC_COMANDO[] = "irrigacao/esp32-01/comando";
 // Pedido de irrigacao manual vale por este tempo depois de emitido pelo servidor.
@@ -366,12 +366,19 @@ void aoReceberMQTT(char* topico, uint8_t* payload, unsigned int tamanho) {
     irrigarManual(irrigar.as<float>());
     return;
   }
-  JsonVariant pausa = doc["pausa_ate"];
-  if (!pausa.is<uint32_t>()) {
-    Serial.println("Comando MQTT sem pausa_ate nem irrigar_ml validos");
-    return;
+  // Mensagens antigas de pausa preservam o limite configurado.
+  if (doc["limite_diario_ml"].is<JsonVariant>()) {
+    JsonVariant limite = doc["limite_diario_ml"];
+    if (limite.isNull()) {
+      definirLimiteDiario(0);
+    } else if (limite.is<uint32_t>() && limite.as<uint32_t>() > 0) {
+      definirLimiteDiario(limite.as<uint32_t>());
+    }
   }
-  definirPausa(pausa.as<uint32_t>());
+  JsonVariant pausa = doc["pausa_ate"];
+  if (pausa.is<uint32_t>()) {
+    definirPausa(pausa.as<uint32_t>());
+  }
 }
 
 const char* nomeEstadoIrrigacao(EstadoIrrigacao estado) {

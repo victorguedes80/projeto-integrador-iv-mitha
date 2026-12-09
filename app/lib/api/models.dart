@@ -67,15 +67,16 @@ class PedidoIrrigacao {
       PedidoIrrigacao(enviado: j['enviado'] == true, doseMl: _num(j['dose_ml']) ?? 0);
 }
 
-/// Doses que o botão "Irrigar agora" oferece (mL). O ESP32 limita a 60 mL por dia.
+/// Doses que o botão "Irrigar agora" oferece (mL).
 const dosesManuais = [5.0, 10.0, 15.0];
 const doseManualPadrao = 10.0;
 
 class PausaIrrigacao {
-  PausaIrrigacao({required this.pausado, this.pausaAte, this.confirmado = false, this.enviado});
+  PausaIrrigacao({required this.pausado, this.pausaAte, this.confirmado = false, this.enviado, this.limiteDiarioMl = 60});
 
   /// true enquanto a irrigação automática está pausada pelo app.
   final bool pausado;
+  final int? limiteDiarioMl;
   final DateTime? pausaAte;
 
   /// A última leitura do ESP32 já mostra o mesmo estado (pausado ou ativo).
@@ -87,6 +88,7 @@ class PausaIrrigacao {
 
   factory PausaIrrigacao.fromJson(Map<String, dynamic> j) => PausaIrrigacao(
         pausado: j['pausado'] == true,
+        limiteDiarioMl: j.containsKey('limite_diario_ml') ? j['limite_diario_ml'] as int? : 60,
         pausaAte: _data(j['pausa_ate']),
         confirmado: j['confirmado'] == true,
         enviado: j['enviado'] is bool ? j['enviado'] as bool : null,

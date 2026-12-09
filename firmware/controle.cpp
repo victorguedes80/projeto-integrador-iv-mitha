@@ -71,13 +71,14 @@ enum class ResultadoPulso { Ligado, Desligado, Ignorado, EsperaInicial, EsperaPo
 nvs_handle_t memoriaConsumo;
 bool memoriaConsumoAberta = false;
 limiteDiario::Consumo consumoDiario{};
+uint32_t tetoDiarioMl = limiteDiario::TETO_PADRAO_ML;
 
 ResultadoPulso reservarVolume(unsigned long duracaoMs) {
   if (!memoriaConsumoAberta) {
     return ResultadoPulso::FalhaConsumo;
   }
   limiteDiario::Consumo novo{};
-  const auto estado = limiteDiario::calcularReserva(obterUnix(), duracaoMs, consumoDiario, novo);
+  const auto estado = limiteDiario::calcularReserva(obterUnix(), duracaoMs, consumoDiario, novo, tetoDiarioMl);
   switch (estado) {
     case limiteDiario::Estado::SemSaldo: return ResultadoPulso::LimiteDiario;
     case limiteDiario::Estado::SemHora: return ResultadoPulso::SemHora;
@@ -92,7 +93,7 @@ ResultadoPulso reservarVolume(unsigned long duracaoMs) {
   }
   // Confira a hora novamente após a escrita em flash.
   limiteDiario::Consumo conferencia{};
-  const auto confirmado = limiteDiario::calcularReserva(obterUnix(), duracaoMs, consumoDiario, conferencia);
+  const auto confirmado = limiteDiario::calcularReserva(obterUnix(), duracaoMs, consumoDiario, conferencia, tetoDiarioMl);
   consumoDiario = novo;
   if (confirmado != limiteDiario::Estado::Permitido || conferencia.dia != novo.dia) {
     return ResultadoPulso::Virada;
@@ -102,7 +103,7 @@ ResultadoPulso reservarVolume(unsigned long duracaoMs) {
 
 const char* motivoBloqueioDiario(ResultadoPulso resultado) {
   switch (resultado) {
-    case ResultadoPulso::LimiteDiario: return "Saldo diario de 60 mL insuficiente";
+    case ResultadoPulso::LimiteDiario: return "Saldo diario insuficiente";
     case ResultadoPulso::SemHora: return "Relogio invalido para o controle diario";
     case ResultadoPulso::ForaDaCurva: return "Duracao fora da curva medida da bomba";
     case ResultadoPulso::Virada: return "Aguardando meia-noite de Fortaleza";
@@ -373,6 +374,17 @@ void verificarBomba() {
   }
 }
 
+void definirLimiteDiario(uint32_t limiteMl) {
+  if (limiteMl == tetoDiarioMl || mutexBomba == nullptr) return;
+  if (preferencias.putUInt("teto_ml", limiteMl) != sizeof(limiteMl)) {
+    Serial.println("Falha ao salvar limite diario na flash");
+    return;
+  }
+  xSemaphoreTake(mutexBomba, portMAX_DELAY);
+  tetoDiarioMl = limiteMl;
+  xSemaphoreGive(mutexBomba);
+}
+
 void definirPausa(uint32_t ateUnix) {
   if (ateUnix == pausaAteUnix) {
     return;  // o broker reenvia o comando retido a cada conexao
@@ -410,8 +422,9 @@ void iniciarControle() {
     size_t tamanho = sizeof(consumoDiario);
     const esp_err_t erro = nvs_get_blob(memoriaConsumo, "consumo_dia", &consumoDiario, &tamanho);
     memoriaConsumoAberta = erro == ESP_ERR_NVS_NOT_FOUND ||
-      (erro == ESP_OK && tamanho == sizeof(consumoDiario) && consumoDiario.volumeUl <= limiteDiario::TETO_UL);
+      (erro == ESP_OK && tamanho == sizeof(consumoDiario));
   }
+  tetoDiarioMl = preferencias.getUInt("teto_ml", limiteDiario::TETO_PADRAO_ML);
   pausaAteUnix = preferencias.getUInt("pausa_ate", 0);
   if (pausaAteUnix != 0) {
     Serial.printf("Pausa remota salva: ate %lu (Unix)\n", static_cast<unsigned long>(pausaAteUnix));

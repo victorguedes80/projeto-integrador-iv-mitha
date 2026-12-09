@@ -204,6 +204,44 @@ class _ControlePausaState extends State<_ControlePausa> {
     await _executar((api) => api.pausarIrrigacao(), 'Irrigação pausada');
   }
 
+  Future<void> _editarLimite() async {
+    final atual = widget.pausa.limiteDiarioMl;
+    var entrada = atual?.toString() ?? '';
+    String? erro;
+    final escolha = await showDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, atualizarDialogo) => AlertDialog(
+          title: const Text('Limite diário'),
+          content: TextFormField(
+            initialValue: entrada,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: 'Volume por dia (mL)', errorText: erro),
+            onChanged: (valor) => entrada = valor.trim(),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+            TextButton(onPressed: () => Navigator.pop(context, 0), child: const Text('Sem limite')),
+            TextButton(
+              onPressed: () {
+                final ml = int.tryParse(entrada, radix: 10);
+                if (ml == null || ml < 1 || ml > 4294967) {
+                  atualizarDialogo(() => erro = 'Informe de 1 a 4.294.967 mL.');
+                  return;
+                }
+                Navigator.pop(context, ml);
+              },
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (escolha == null || !mounted) return;
+    await _executar((api) => api.definirLimiteDiario(escolha == 0 ? null : escolha), 'Limite diário atualizado');
+  }
+
   Future<void> _retomar() => _executar((api) => api.retomarIrrigacao(), 'Irrigação automática retomada');
 
   Future<void> _executar(Future<PausaIrrigacao> Function(MithaApi api) acao, String sucesso) async {
@@ -217,7 +255,7 @@ class _ControlePausaState extends State<_ControlePausa> {
             ? '$sucesso no servidor. O ESP32 recebe o comando quando o servidor reconectar ao broker.'
             : '$sucesso. O ESP32 aplica na próxima mensagem.'),
       ));
-      widget.aoMudar();
+      if (mounted) widget.aoMudar();
     } on ApiException catch (e) {
       mensageiro.showSnackBar(SnackBar(content: Text('Não foi possível enviar: $e')));
     } finally {
@@ -264,6 +302,10 @@ class _ControlePausaState extends State<_ControlePausa> {
             onPressed: _enviando ? null : _pausar,
             child: Text(_enviando ? 'Enviando...' : 'Pausar irrigação por ${duracaoPausaPadrao.inHours} h'),
           ),
+        const Divider(),
+        Text('Limite diário', style: t.titleSmall),
+        Text(p.limiteDiarioMl == null ? 'Sem limite' : '${p.limiteDiarioMl} mL por dia', style: t.bodyMedium),
+        TextButton(onPressed: _enviando ? null : _editarLimite, child: const Text('Alterar limite')),
       ]),
     );
   }

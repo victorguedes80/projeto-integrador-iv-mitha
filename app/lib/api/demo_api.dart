@@ -27,10 +27,17 @@ class DemoMithaApi implements MithaApi {
   };
   String _fase = 'frutificacao';
   DateTime? _pausaAte;
+  int? _limiteDiarioMl = 60;
+
+  @override
+  Future<PausaIrrigacao> definirLimiteDiario(int? limiteMl) {
+    _limiteDiarioMl = limiteMl;
+    return _atraso(_pausa);
+  }
 
   bool get _pausado => _pausaAte != null && _pausaAte!.isAfter(DateTime.now());
   PausaIrrigacao get _pausa => PausaIrrigacao(
-      pausado: _pausado, pausaAte: _pausado ? _pausaAte : null, confirmado: true, enviado: true);
+      limiteDiarioMl: _limiteDiarioMl, pausado: _pausado, pausaAte: _pausado ? _pausaAte : null, confirmado: true, enviado: true);
 
   Future<T> _atraso<T>(T v) => Future.delayed(const Duration(milliseconds: 350), () => v);
 
