@@ -82,42 +82,16 @@ def _rajada(d: dict, espera: timedelta) -> list[dict]:
 
 
 def checar_efeito() -> None:
-    """Confere o efeito de cada rega (sequência de pulsos) 8–12 min depois do ÚLTIMO pulso.
+    """Desativado: não gera mais o alerta "Irrigação sem efeito".
 
-    Compara a umidade de antes do primeiro pulso com a de depois do último e gera um
-    único alerta por rega, com a dose somada, em vez de um alerta por pulso.
+    As doses do protótipo são pequenas (4 a 15 mL, cerca de 1 ponto percentual a
+    cada 10 mL) e a sonda volta perto do valor anterior em poucos minutos, então a
+    comparação antes/depois dava falso alarme em quase toda rega. As decisões só
+    são marcadas como verificadas, sem o rótulo de sem efeito.
     """
     espera = timedelta(minutes=config.VERIFICAR_EFEITO_APOS_MIN)
-    for d in repo.decisoes_para_verificar(agora() - espera - timedelta(minutes=2)):
-        disp = d["dispositivo"]
-        # Ainda houve pulso depois deste: quem decide é o último da sequência.
-        if repo.acionamentos_entre(disp, d["ts"], d["ts"] + espera):
-            repo.marcar_verificado(d["id"], None)
-            continue
-        rajada = _rajada(d, espera)
-        primeiro = rajada[0]
-        antes = primeiro["solo_pct"]
-        if antes is None:
-            antes = repo.umidade_media_entre(disp, primeiro["ts"] - timedelta(minutes=3), primeiro["ts"])
-        depois = repo.umidade_media_entre(disp, d["ts"] + espera - timedelta(minutes=2),
-                                          d["ts"] + espera + timedelta(minutes=2))
-        if antes is None or depois is None:
-            repo.marcar_verificado(d["id"], None)  # sem dados suficientes para julgar
-            continue
-        sem_efeito = (depois - antes) < config.AUMENTO_MINIMO_PCT
-        for p in rajada:
-            repo.marcar_verificado(p["id"], sem_efeito)
-        total = {"dose_ml": sum(p["dose_ml"] or 0 for p in rajada),
-                 "duracao_ms": sum(p["duracao_ms"] or 0 for p in rajada)}
-        pulsos = f" em {len(rajada)} pulsos" if len(rajada) > 1 else ""
-        if sem_efeito:
-            pct = lambda v: f"{v:.1f}".replace(".", ",")  # noqa: E731
-            emitir(disp, "sem_efeito",
-                   f"A umidade não subiu {config.VERIFICAR_EFEITO_APOS_MIN} min após irrigar "
-                   f"({pct(antes)}% → {pct(depois)}%{pulsos}).",
-                   decisao_id=d["id"], repetir_apos=None)
-        else:
-            pass  # rega com efeito: não gera alerta
+    for d in repo.decisoes_para_verificar(agora() - espera):
+        repo.marcar_verificado(d["id"], None)
 
 
 def iniciar_verificador(parar: threading.Event, intervalo_s: int = 60) -> threading.Thread:

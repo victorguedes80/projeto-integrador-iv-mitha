@@ -133,14 +133,13 @@ def test_fluxo_completo(mods):
     tipos = [a["tipo"] for a in repo.listar_alertas()]
     assert tipos.count("sem_estacao") == 1
     assert "leitura_anormal" in tipos
-    assert "sem_efeito" in tipos, tipos
-    sem = next(a for a in repo.listar_alertas() if a["tipo"] == "sem_efeito")
-    assert sem["decisao_id"] is not None and sem["severidade"] == "critico"
+    # o alerta "Irrigação sem efeito" foi desativado (falso alarme com doses pequenas)
+    assert "sem_efeito" not in tipos, tipos
 
     # irrigações e histórico
     agora = datetime.now(timezone.utc)
     irr = repo.irrigacoes(agora - timedelta(days=1), agora)
-    assert len(irr) == 1 and irr[0]["sem_efeito"] is True
+    assert len(irr) == 1 and irr[0]["sem_efeito"] is None
     pontos = repo.serie("umidade_solo", agora - timedelta(days=1), agora, "10 minutes")
     assert len(pontos) >= 3 and all(p["valor"] is not None for p in pontos)
     r = repo.resumo("umidade_solo", agora - timedelta(days=1), agora)
@@ -174,7 +173,7 @@ def test_fluxo_completo(mods):
     assert auth.conferir_senha("senha-forte", u["senha_hash"]) and not auth.conferir_senha("x", u["senha_hash"])
 
 
-def test_irrigacao_com_efeito_gera_concluida(mods):
+def test_irrigacao_nao_gera_alerta_de_efeito(mods):
     c, repo, al = mods.coletor, mods.repo, mods.alertas
     t0 = int((datetime.now(timezone.utc) - timedelta(hours=3)).timestamp())
     for i in range(20):
@@ -184,8 +183,8 @@ def test_irrigacao_com_efeito_gera_concluida(mods):
            "dose_ml": 16.4, "duracao_ms": 894, "acionou": True}
     c.processar("irrigacao/esp32-02/decisao", json.dumps(dec).encode())
     al.checar_efeito()
-    conc = [a for a in repo.listar_alertas() if a["tipo"] == "concluida" and a["dispositivo"] == "esp32-02"]
-    assert len(conc) == 1 and conc[0]["descricao"].startswith("0,9 s · 16 mL")
+    tipos = [a["tipo"] for a in repo.listar_alertas() if a["dispositivo"] == "esp32-02"]
+    assert "sem_efeito" not in tipos and "concluida" not in tipos
 
 
 def test_demais_consultas(mods):
