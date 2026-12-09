@@ -68,25 +68,53 @@ def checar_offline() -> None:
                        repetir_apos=None)
 
 
+def _rajada(d: dict, espera: timedelta) -> list[dict]:
+    """Pulsos seguidos (um a menos de `espera` do outro) que terminam em `d`, do primeiro ao último.
+
+    O firmware decide a cada minuto, então uma rega costuma ser vários pulsos pequenos.
+    """
+    rajada = [d]
+    for p in reversed(repo.acionamentos_entre(d["dispositivo"], d["ts"] - timedelta(hours=6), d["ts"])):
+        if rajada[0]["ts"] - p["ts"] > espera:
+            break
+        rajada.insert(0, p)
+    return rajada
+
+
 def checar_efeito() -> None:
-    """Após cada irrigação, compara a umidade antes e 8–12 min depois."""
+    """Confere o efeito de cada rega (sequência de pulsos) 8–12 min depois do ÚLTIMO pulso.
+
+    Compara a umidade de antes do primeiro pulso com a de depois do último e gera um
+    único alerta por rega, com a dose somada, em vez de um alerta por pulso.
+    """
     espera = timedelta(minutes=config.VERIFICAR_EFEITO_APOS_MIN)
     for d in repo.decisoes_para_verificar(agora() - espera - timedelta(minutes=2)):
-        antes = d["solo_pct"]
+        disp = d["dispositivo"]
+        # Ainda houve pulso depois deste: quem decide é o último da sequência.
+        if repo.acionamentos_entre(disp, d["ts"], d["ts"] + espera):
+            repo.marcar_verificado(d["id"], None)
+            continue
+        rajada = _rajada(d, espera)
+        primeiro = rajada[0]
+        antes = primeiro["solo_pct"]
         if antes is None:
-            antes = repo.umidade_media_entre(d["dispositivo"], d["ts"] - timedelta(minutes=3), d["ts"])
-        depois = repo.umidade_media_entre(d["dispositivo"], d["ts"] + espera - timedelta(minutes=2),
+            antes = repo.umidade_media_entre(disp, primeiro["ts"] - timedelta(minutes=3), primeiro["ts"])
+        depois = repo.umidade_media_entre(disp, d["ts"] + espera - timedelta(minutes=2),
                                           d["ts"] + espera + timedelta(minutes=2))
         if antes is None or depois is None:
             repo.marcar_verificado(d["id"], None)  # sem dados suficientes para julgar
             continue
         sem_efeito = (depois - antes) < config.AUMENTO_MINIMO_PCT
-        repo.marcar_verificado(d["id"], sem_efeito)
+        for p in rajada:
+            repo.marcar_verificado(p["id"], sem_efeito)
+        total = {"dose_ml": sum(p["dose_ml"] or 0 for p in rajada),
+                 "duracao_ms": sum(p["duracao_ms"] or 0 for p in rajada)}
+        pulsos = f" em {len(rajada)} pulsos" if len(rajada) > 1 else ""
         if sem_efeito:
             pct = lambda v: f"{v:.1f}".replace(".", ",")  # noqa: E731
-            emitir(d["dispositivo"], "sem_efeito",
+            emitir(disp, "sem_efeito",
                    f"A umidade não subiu {config.VERIFICAR_EFEITO_APOS_MIN} min após irrigar "
-                   f"({pct(antes)}% → {pct(depois)}%).",
+                   f"({pct(antes)}% → {pct(depois)}%{pulsos}).",
                    decisao_id=d["id"], repetir_apos=None)
         else:
             pass  # rega com efeito: não gera alerta
