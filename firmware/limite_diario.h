@@ -5,7 +5,7 @@
 #include "calibracao_bomba.h"
 
 namespace limiteDiario {
-constexpr uint32_t TETO_UL = 50000;
+constexpr uint32_t TETO_UL = 60000;  // 60 mL por dia
 constexpr uint32_t SEGUNDOS_DIA = 86400;
 constexpr uint32_t DESLOCAMENTO_FORTALEZA = 3 * 3600;
 

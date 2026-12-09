@@ -58,7 +58,7 @@ Todas as rotas, exceto `/saude` e `/auth/login`, exigem `Authorization: Bearer <
 | `GET /irrigacao/pausa` | Painel | `{pausado, pausa_ate, confirmado}` (`confirmado`: a última leitura do ESP32 já mostra esse estado) |
 | `POST /irrigacao/pausa` `{horas}` | Painel | pausa a irrigação automática por `horas` (padrão 10, até 48) e publica o comando; devolve o estado e `enviado` |
 | `POST /irrigacao/retomar` | Painel | encerra a pausa e publica o comando; devolve o estado e `enviado` |
-| `POST /irrigacao/manual` `{dose_ml}` | Irrigações | botão "Irrigar agora": publica `{"irrigar_ml", "emitido"}` (não retido) em `irrigacao/<disp>/comando`; ignora pausa e chuva, o ESP32 mantém o limite de 50 mL/dia e descarta pedidos com mais de 2 min. Devolve `{enviado, dose_ml}` |
+| `POST /irrigacao/manual` `{dose_ml}` | Irrigações | botão "Irrigar agora": publica `{"irrigar_ml", "emitido"}` (não retido) em `irrigacao/<disp>/comando`; ignora pausa e chuva, o ESP32 mantém o limite de 60 mL/dia e descarta pedidos com mais de 2 min. Devolve `{enviado, dose_ml}` |
 | `GET /leituras/ultima` | Painel | última linha de `leituras` |
 | `GET /dispositivo` | Painel / Configurações | `{id, online, ultima_leitura}` |
 | `GET /historico?sensor=umidade_solo&periodo=dia\|semana\|safra` | Histórico | `{pontos[{t, valor}], resumo{minimo, media, maximo}, irrigacoes[{t, dose_ml}]}` |

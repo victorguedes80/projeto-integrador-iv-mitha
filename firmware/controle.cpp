@@ -102,7 +102,7 @@ ResultadoPulso reservarVolume(unsigned long duracaoMs) {
 
 const char* motivoBloqueioDiario(ResultadoPulso resultado) {
   switch (resultado) {
-    case ResultadoPulso::LimiteDiario: return "Saldo diario de 50 mL insuficiente";
+    case ResultadoPulso::LimiteDiario: return "Saldo diario de 60 mL insuficiente";
     case ResultadoPulso::SemHora: return "Relogio invalido para o controle diario";
     case ResultadoPulso::ForaDaCurva: return "Duracao fora da curva medida da bomba";
     case ResultadoPulso::Virada: return "Aguardando meia-noite de Fortaleza";

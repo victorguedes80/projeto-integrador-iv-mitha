@@ -39,7 +39,7 @@ class _IrrigacoesScreenState extends State<IrrigacoesScreen> with AtualizacaoPer
   bool _enviando = false;
 
   /// Irrigação manual: liga a bomba agora, mesmo com a irrigação automática
-  /// pausada ou com chuva. O ESP32 mantém o limite diário de 50 mL.
+  /// pausada ou com chuva. O ESP32 mantém o limite diário de 60 mL.
   Future<void> _irrigarAgora() async {
     var dose = doseManualPadrao;
     final ok = await showDialog<bool>(
@@ -49,7 +49,7 @@ class _IrrigacoesScreenState extends State<IrrigacoesScreen> with AtualizacaoPer
           title: const Text('Irrigar agora?'),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('A bomba liga na hora, mesmo com a irrigação automática pausada ou com chuva. '
-                'O ESP32 continua limitando a 50 mL por dia.'),
+                'O ESP32 continua limitando a 60 mL por dia.'),
             const SizedBox(height: MithaSpacing.md),
             SegmentedButton<double>(
               segments: [

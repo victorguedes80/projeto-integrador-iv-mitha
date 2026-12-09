@@ -67,7 +67,7 @@ class PedidoIrrigacao {
       PedidoIrrigacao(enviado: j['enviado'] == true, doseMl: _num(j['dose_ml']) ?? 0);
 }
 
-/// Doses que o botão "Irrigar agora" oferece (mL). O ESP32 limita a 50 mL por dia.
+/// Doses que o botão "Irrigar agora" oferece (mL). O ESP32 limita a 60 mL por dia.
 const dosesManuais = [5.0, 10.0, 15.0];
 const doseManualPadrao = 10.0;
 

@@ -27,7 +27,7 @@ void definirPausa(uint32_t ateUnix);
 
 // Irrigacao manual pedida pelo app (MQTT): liga a bomba na hora, sem olhar a
 // pausa, a chuva nem as esperas do controle automatico. Continua respeitando o
-// limite diario (50 mL) e o tempo maximo do pulso (BOMBA_MAX_MS).
+// limite diario (60 mL) e o tempo maximo do pulso (BOMBA_MAX_MS).
 void irrigarManual(float doseMl);
 
 // Resultado da ultima irrigacao manual, enviado uma vez na proxima leitura.

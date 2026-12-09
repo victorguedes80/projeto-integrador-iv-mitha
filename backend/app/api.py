@@ -159,7 +159,7 @@ class IrrigarAgora(BaseModel):
 def irrigar_agora(p: IrrigarAgora | None = None):
     """Irriga agora, sem esperar o fuzzy: ignora a pausa e a chuva (só vale para o automático).
 
-    O ESP32 ainda respeita o limite diário de 50 mL e o tempo máximo do pulso.
+    O ESP32 ainda respeita o limite diário de 60 mL e o tempo máximo do pulso.
     """
     dose = p.dose_ml if p else 10
     return {"enviado": coletor.publicar_irrigacao(dose), "dose_ml": dose}

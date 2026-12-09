@@ -32,7 +32,7 @@ abstract class MithaApi {
   Future<PausaIrrigacao> pausarIrrigacao({Duration duracao = duracaoPausaPadrao});
   Future<PausaIrrigacao> retomarIrrigacao();
   /// Irriga agora, sem esperar o fuzzy. Ignora a pausa e a chuva (que valem só
-  /// para a irrigação automática); o ESP32 mantém o limite diário de 50 mL.
+  /// para a irrigação automática); o ESP32 mantém o limite diário de 60 mL.
   Future<PedidoIrrigacao> irrigarAgora({double doseMl = doseManualPadrao});
   /// Com [inicio] e [fim], devolve só aquele trecho, com passo fino (até 1 min) para o zoom.
   Future<Historico> historico({required String sensor, required String periodo, DateTime? inicio, DateTime? fim});

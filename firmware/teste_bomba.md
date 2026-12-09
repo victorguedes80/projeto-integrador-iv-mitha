@@ -12,7 +12,7 @@ Para medir apenas os pulsos manuais, configure `FUZZY_ATIVO = false` em [control
 
 ## Estimativa de volume
 
-A [curva da bomba](calibracao_bomba.h) interpola as pesagens para pulsos de 300 a 3.000 ms. Por exemplo, `BM1500` deve mostrar **23,00 mL estimados** no Serial. No ensaio de verificação, cinco disparos entregaram de 22 a 23 mL, com média de 22,8 mL. O limite de segurança é **50 mL estimados por dia**, compartilhado por comandos manuais, fuzzy e baseline. O saldo volta a 50 mL às 00h de Fortaleza. Um pulso que exceda o saldo, saia da curva medida ou possa atravessar a meia-noite é recusado por inteiro. Um pedido menor ainda pode usar o saldo disponível.
+A [curva da bomba](calibracao_bomba.h) interpola as pesagens para pulsos de 300 a 3.000 ms. Por exemplo, `BM1500` deve mostrar **23,00 mL estimados** no Serial. No ensaio de verificação, cinco disparos entregaram de 22 a 23 mL, com média de 22,8 mL. O limite de segurança é **60 mL estimados por dia**, compartilhado por comandos manuais, fuzzy e baseline. O saldo volta a 60 mL às 00h de Fortaleza. Um pulso que exceda o saldo, saia da curva medida ou possa atravessar a meia-noite é recusado por inteiro. Um pedido menor ainda pode usar o saldo disponível.
 
 O firmware grava a reserva em flash antes de ligar a bomba, arredondando o volume para cima ao microlitro. A reserva integral permanece contabilizada se o pulso for interrompido, faltar energia ou o temporizador falhar depois da gravação. Sem hora válida ou sem acesso ao registro de consumo, o acionamento fica bloqueado. O comando `B0` continua disponível.
 
